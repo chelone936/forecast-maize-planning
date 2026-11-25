@@ -1,0 +1,6 @@
+option,allowed_values,unit,source
+# plant density at most 4.5 plants/m2 (APSIM matched the 1988 Katumani trial only up to about 4 plants/m2). Varieties: Katumani plus one later APSIM variety to be decided. Fill allowed_values yourself.
+variety,,,
+sowing_date,,,
+plant_density,,plants/m2,
+fertilizer,,,

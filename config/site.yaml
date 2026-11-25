@@ -1,0 +1,9 @@
+site_name: Katumani
+lat: -1.58
+lon: 37.24
+elevation_m: 1600
+study_years: [2001, 2024]
+check_years: [1986, 1988]    # years covered by the real station file
+forecast_issue_month: 9      # 1 September
+season_months: [10, 11, 12]  # short rains
+seas5_members: 25            # use first 25 members for every year

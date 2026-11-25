@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agrisage-data"
+version = "0.1.0"
+description = "Weather, soil and forecast data for Agri-SAGE Kenya (Katumani maize planning)."
+requires-python = ">=3.11"
+readme = "README.md"
+
+[tool.setuptools.packages.find]
+where = ["src"]

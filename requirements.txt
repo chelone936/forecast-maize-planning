@@ -1,0 +1,12 @@
+pandas
+numpy
+requests
+xarray
+netCDF4
+cfgrib
+cdsapi
+matplotlib
+openpyxl
+pyyaml
+pytest
+apsimNGpy==1.5.6
