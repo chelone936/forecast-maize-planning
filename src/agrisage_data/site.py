@@ -11,3 +11,15 @@ def load_site(path: Path | None = None) -> dict:
     path = Path(path) if path else ROOT / "config" / "site.yaml"
     with path.open(encoding="utf-8") as f:
         return yaml.safe_load(f)
+
+
+def load_local(path: Path | None = None) -> dict:
+    """Machine settings. Missing file means none are set. Never committed."""
+    path = Path(path) if path else ROOT / "config" / "local.yaml"
+    if not path.exists():
+        return {}
+    with path.open(encoding="utf-8") as f:
+        data = yaml.safe_load(f) or {}
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} must be a mapping")
+    return data

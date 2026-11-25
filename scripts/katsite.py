@@ -1,5 +1,10 @@
-# scripts/katsite.py - shared settings for every script
-SITE_NAME = "Katumani"
-LAT = -1.58      # latitude, negative = south of the equator
-LON = 37.24      # longitude, east
-YEARS = list(range(2001, 2025))   # study years 2001-2024
+"""Shared settings. Site values live in config/site.yaml. This computer's paths live in config/local.yaml."""
+
+from agrisage_data.site import load_local, load_site
+
+_site = load_site()
+SITE_NAME = _site["site_name"]
+LAT = _site["lat"]
+LON = _site["lon"]
+YEARS = list(range(int(_site["study_years"][0]), int(_site["study_years"][1]) + 1))
+LOCAL = load_local()

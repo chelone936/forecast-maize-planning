@@ -1,0 +1,5 @@
+# Copy this file to config/local.yaml and fill in the values for this computer.
+# config/local.yaml is gitignored. Do not commit paths or keys.
+
+apsim_bin: "C:/Program Files/APSIM/bin"
+gee_project: "your-earth-engine-project-id"
