@@ -81,6 +81,8 @@ def main():
             f"Mean October rain {oct_mean:.1f} mm, November {nov_mean:.1f} mm, December {dec_mean:.1f} mm.",
             f"Mean daily radiation {float(focus.mean()):.2f} MJ/m²/day.",
             "",
+            "The forecast is issued on 1 September for the October–December season. October is the first month of that season, not the month the forecast is issued.",
+            "",
         ]
     )
     (checks / "station.md").write_text(text, encoding="utf-8")
