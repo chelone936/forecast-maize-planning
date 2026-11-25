@@ -9,7 +9,7 @@ import pandas as pd
 import requests
 import xarray as xr
 
-from agrisage_data.site import ROOT, load_site
+from agrisage_data.site import ROOT, load_local, load_site
 
 log = logging.getLogger(__name__)
 
@@ -122,7 +122,7 @@ def extract_point(path, lat: float, lon: float) -> pd.Series:
         ds.close()
 
 
-def download_point(first: int, last: int, res: str = "p05", lat=None, lon=None) -> pd.DataFrame:
+def download_point_files(first: int, last: int, res: str = "p05", lat=None, lon=None) -> pd.DataFrame:
     site = load_site()
     lat = site["lat"] if lat is None else lat
     lon = site["lon"] if lon is None else lon
@@ -156,3 +156,152 @@ def download_point(first: int, last: int, res: str = "p05", lat=None, lon=None) 
     combined.to_csv(all_path)
     log.info("Wrote %s", all_path)
     return combined
+
+
+# Catalog page UCSB-CHG/CHIRPS/DAILY, read 2026-11-25:
+# band precipitation, units mm/d, pixel size 5566 m, one image per day.
+# A summary sentence says 1981-01-01 to 2025-09-30. The availability line
+# says 1981-01-01 to 2026-09-30. Both cover the study years. Public domain.
+GEE_COLLECTION = "UCSB-CHG/CHIRPS/DAILY"
+GEE_BAND = "precipitation"
+GEE_SCALE = 5566
+
+_AUTH_HELP = (
+    "Earth Engine is not ready. Sign up for Earth Engine for non-commercial/research use, "
+    "create or choose a Google Cloud project registered for Earth Engine, run `earthengine authenticate`, "
+    "and put that project id in config/local.yaml as gee_project. Copy config/local.example.yaml to make that file. "
+    "Do not commit it."
+)
+
+
+def region_to_frame(rows) -> pd.DataFrame:
+    """Turn an Earth Engine getRegion table into daily rain.
+
+    The first row is the column names. time is milliseconds since 1970-01-01.
+    """
+    if not isinstance(rows, list) or len(rows) < 2 or not isinstance(rows[0], list):
+        shown = repr(rows)
+        raise RuntimeError(f"Earth Engine getRegion did not return a table. Got: {shown[:500]}")
+    header = [str(name) for name in rows[0]]
+    needed = ["time", "precipitation", "longitude", "latitude"]
+    missing = [name for name in needed if name not in header]
+    if missing:
+        raise RuntimeError(f"Earth Engine columns are {header}, missing {missing}.")
+    idx = {name: header.index(name) for name in needed}
+    sample = rows[1][idx["time"]]
+    if isinstance(sample, bool) or not isinstance(sample, (int, float)) or sample < 10**11:
+        raise RuntimeError(f"Expected time in milliseconds since the epoch. First time value: {sample!r}")
+    records = []
+    for row in rows[1:]:
+        when = row[idx["time"]]
+        rain = row[idx["precipitation"]]
+        if when is None or rain is None:
+            continue
+        records.append(
+            {
+                "date": pd.to_datetime(when, unit="ms").normalize(),
+                "rain": float(rain),
+                "longitude": float(row[idx["longitude"]]),
+                "latitude": float(row[idx["latitude"]]),
+            }
+        )
+    if not records:
+        raise RuntimeError(f"Earth Engine returned no rain rows. Header: {header}")
+    frame = pd.DataFrame.from_records(records).set_index("date").sort_index()
+    return frame[~frame.index.duplicated(keep="last")]
+
+
+def _gee_project() -> str:
+    project = load_local().get("gee_project")
+    if not project or str(project).strip() in {"", "your-earth-engine-project-id"}:
+        raise RuntimeError(_AUTH_HELP)
+    return str(project).strip()
+
+
+def _init_ee():
+    import ee
+
+    project = _gee_project()
+    try:
+        ee.Initialize(project=project)
+    except Exception as exc:
+        raise RuntimeError(f"{_AUTH_HELP} Earth Engine said: {exc}") from exc
+    return ee
+
+
+def _auth_failure(exc: Exception) -> bool:
+    text = str(exc).lower()
+    return "authenticate" in text or "credentials" in text or "gee_project" in text
+
+
+def _fetch_region(ee, year: int, point):
+    collection = (
+        ee.ImageCollection(GEE_COLLECTION)
+        .filterDate(f"{year}-01-01", f"{year + 1}-01-01")
+        .select(GEE_BAND)
+    )
+    last_error = None
+    for attempt in range(1, 7):
+        try:
+            return collection.getRegion(point, GEE_SCALE).getInfo()
+        except Exception as exc:
+            if _auth_failure(exc):
+                raise
+            last_error = exc
+            log.warning("Earth Engine request for %s failed (%s). Attempt %d of 6.", year, exc.__class__.__name__, attempt)
+            time.sleep(min(60, 5 * attempt))
+    raise RuntimeError(f"Earth Engine did not return {year} after 6 attempts: {last_error}")
+
+
+def download_point_gee(first_year: int, last_year: int, lat=None, lon=None) -> pd.DataFrame:
+    """Daily CHIRPS rain at one point, one Earth Engine request per year."""
+    site = load_site()
+    lat = float(site["lat"] if lat is None else lat)
+    lon = float(site["lon"] if lon is None else lon)
+    ee = _init_ee()
+    point = ee.Geometry.Point([lon, lat])
+    log.info(
+        "CHIRPS via Earth Engine %s–%s at lon %s, lat %s. Collection %s, band %s, scale %s m.",
+        first_year,
+        last_year,
+        lon,
+        lat,
+        GEE_COLLECTION,
+        GEE_BAND,
+        GEE_SCALE,
+    )
+    frames = []
+    for year in range(int(first_year), int(last_year) + 1):
+        csv_path = ROOT / "data" / "raw" / "chirps" / "gee" / f"chirps_{year}.csv"
+        if _year_complete(csv_path, year):
+            log.info("CHIRPS Earth Engine year already complete: %s", csv_path.name)
+            frames.append(pd.read_csv(csv_path, parse_dates=["date"], index_col="date"))
+            continue
+        frame = region_to_frame(_fetch_region(ee, year, point))
+        start = pd.Timestamp(year, 1, 1)
+        end = pd.Timestamp(year, 12, 31)
+        expected = (end - start).days + 1
+        if len(frame) != expected or frame.index.min() != start or frame.index.max() != end:
+            raise RuntimeError(
+                f"Earth Engine {year} has {len(frame)} days, from {frame.index.min()} to {frame.index.max()}. Expected {expected} days."
+            )
+        csv_path.parent.mkdir(parents=True, exist_ok=True)
+        frame.to_csv(csv_path)
+        log.info("Saved %s. Cell lat=%s lon=%s", csv_path.name, frame["latitude"].iloc[0], frame["longitude"].iloc[0])
+        frames.append(frame)
+
+    combined = pd.concat(frames).sort_index()
+    combined = combined[~combined.index.duplicated(keep="last")]
+    rain = combined[["rain"]]
+    all_path = ROOT / "data" / "raw" / "chirps" / f"katumani_chirps_{int(first_year)}_{int(last_year)}.csv"
+    rain.to_csv(all_path)
+    log.info("Wrote %s", all_path)
+    return rain
+
+
+def download_point(first: int, last: int, res: str = "p05", lat=None, lon=None, method: str = "gee") -> pd.DataFrame:
+    if method == "files":
+        return download_point_files(first, last, res=res, lat=lat, lon=lon)
+    if method == "gee":
+        return download_point_gee(first, last, lat=lat, lon=lon)
+    raise ValueError("method must be gee or files")

@@ -28,10 +28,11 @@ def main():
     parser.add_argument("--start", type=int, required=True)
     parser.add_argument("--end", type=int, required=True)
     parser.add_argument("--res", choices=["p05", "p25"], default="p05")
+    parser.add_argument("--method", choices=["gee", "files"], default="gee")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
-    chirps = download_point(args.start, args.end, res=args.res)
+    chirps = download_point(args.start, args.end, res=args.res, method=args.method)
     station = read_met(ROOT / "data" / "raw" / "apsim" / "KATUMANI.MET")
     years = [y for y in range(args.start, args.end + 1) if y in set(station.index.year)]
     checks = ROOT / "outputs" / "checks"

@@ -15,9 +15,9 @@ log = logging.getLogger("make_met")
 STATION_TAV = 19.1
 
 
-def build(start: int, end: int, res: str) -> pd.DataFrame:
+def build(start: int, end: int, res: str, method: str = "gee") -> pd.DataFrame:
     power = download(f"{start}0101", f"{end}1231")
-    chirps = download_point(start, end, res=res)
+    chirps = download_point(start, end, res=res, method=method)
     joined = power[["radn", "maxt", "mint"]].join(chirps[["rain"]], how="inner")
     calendar = pd.date_range(f"{start}-01-01", f"{end}-12-31", freq="D")
     weather = joined.reindex(calendar)
@@ -30,10 +30,11 @@ def main():
     parser.add_argument("--start", type=int, default=2001)
     parser.add_argument("--end", type=int, default=2024)
     parser.add_argument("--res", choices=["p05", "p25"], default="p05")
+    parser.add_argument("--method", choices=["gee", "files"], default="gee")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
-    weather = build(args.start, args.end, args.res)
+    weather = build(args.start, args.end, args.res, args.method)
     site = load_site()
     path = ROOT / "data" / "processed" / "met" / f"katumani_{args.start}_{args.end}.met"
     tav, amp = write_met(weather, path, site["lat"])

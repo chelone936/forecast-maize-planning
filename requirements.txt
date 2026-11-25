@@ -8,5 +8,6 @@ cdsapi
 matplotlib
 openpyxl
 pyyaml
+earthengine-api
 pytest
 apsimNGpy==1.5.6
