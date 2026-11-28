@@ -7,15 +7,15 @@ from datetime import datetime
 from agrisage_agents.coordinator import coordinate
 from agrisage_agents.data_access import get_season_context
 from agrisage_agents.llm import FakeLLMClient
-from agrisage_agents.schemas import ForecastSummary, SeasonContext
+from agrisage_agents.schemas import ForecastSummary, RunRecord, SeasonContext
 from agrisage_data.site import ROOT
 
 
 def load_context(year: int) -> SeasonContext:
     try:
         return get_season_context(year)
-    except FileNotFoundError as exc:
-        print(f"{exc} Using a demo context marked source=demo. These numbers are not a forecast.")
+    except FileNotFoundError:
+        print("No SEAS5 file for this year. The numbers below are a demo, not a forecast.")
         return SeasonContext(
             year=year,
             forecast=ForecastSummary(
@@ -35,30 +35,60 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Plan one Katumani season")
     parser.add_argument("--year", type=int, required=True)
     parser.add_argument("--fake", action="store_true")
+    parser.add_argument("--demo-revision", action="store_true", help="First plan uses density 6, then revises to 4.0")
     args = parser.parse_args(argv)
     if not args.fake:
         print("TODO: a real model is not connected. Re-run with --fake.")
         return 0
     context = load_context(args.year)
-    record = coordinate(context, FakeLLMClient())
-    print(f"year {record.context.year} source {record.context.forecast.source}")
-    print(f"climate: {record.brief.summary}")
-    print(
-        f"plan: {record.plan.variety}, sow {record.plan.sowing_date}, "
-        f"{record.plan.density_per_m2} plants/m2, N {record.plan.fertilizer_n_kg_ha}"
-    )
-    print(f"rules passed: {record.rule_check.passed} {record.rule_check.violations}")
-    print(f"expert approved: {record.expert.approved} {record.expert.concerns}")
-    if record.simulation:
-        print(f"stub median yield: {record.simulation.median} kg/ha ({record.simulation.notes})")
-    print(f"decision: {record.decision.action} after {record.decision.iteration} revisions. {record.decision.reason}")
+    record = coordinate(context, FakeLLMClient(revise_density=args.demo_revision))
     folder = ROOT / "outputs" / "runs"
     folder.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%dT%H%M%S")
     path = folder / f"{args.year}_{stamp}.json"
     path.write_text(record.model_dump_json(indent=2), encoding="utf-8")
-    print(f"saved {path}")
+    print_demo(record, path)
     return 0
+
+
+def print_demo(record: RunRecord, path) -> None:
+    print("Climate brief")
+    print(f"  {record.brief.summary}")
+    print(f"  Confidence: {record.brief.confidence}")
+    print()
+    for turn in record.rounds:
+        plan = turn.plan
+        print("Plan")
+        print(f"  {plan.variety}, sow {plan.sowing_date}, {plan.density_per_m2} plants/m2, N {plan.fertilizer_n_kg_ha}")
+        print(f"  {plan.rationale}")
+        print()
+        print("Rule check")
+        if turn.rule_check.passed:
+            print("  Passed.")
+        else:
+            print("  Failed. " + " ".join(turn.rule_check.violations))
+        print()
+        if turn.expert is not None:
+            print("Expert review")
+            if turn.expert.approved:
+                print("  Approved.")
+            else:
+                print("  Not approved. " + " ".join(turn.expert.concerns))
+            print()
+    print("Simulation summary")
+    if record.simulation is None:
+        print("  Not run.")
+    else:
+        print(f"  Median {record.simulation.median:.0f} kg/ha across 25 members. {record.simulation.notes}")
+    print()
+    print("Decision")
+    print(f"  {record.decision.action.capitalize()}. {record.decision.reason}")
+    print()
+    plan = record.plan
+    print(
+        f"Locked {plan.variety} at {plan.density_per_m2} plants/m2, sown {plan.sowing_date}, "
+        f"after {record.decision.iteration} revision(s). Saved {path.name}."
+    )
 
 
 if __name__ == "__main__":

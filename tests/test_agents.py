@@ -49,8 +49,26 @@ def test_coordinator_locks_after_3_rounds():
 def test_fake_season_completes(capsys):
     assert run_season_main(["--year", "2015", "--fake"]) == 0
     out = capsys.readouterr().out
-    assert "decision: lock" in out
-    assert "saved" in out
+    assert "Climate brief" in out
+    assert "Decision" in out
+    assert "Lock." in out
+    assert "Saved" in out
+
+
+def test_demo_revision_fixes_density_6(capsys):
+    assert run_season_main(["--year", "2015", "--fake", "--demo-revision"]) == 0
+    out = capsys.readouterr().out
+    assert "6.0 plants/m2" in out
+    assert "Failed." in out
+    assert "4.0 plants/m2" in out
+    assert "Passed." in out
+    assert "Lock." in out
+    record = coordinate(_context(), FakeLLMClient(revise_density=True))
+    assert record.rounds[0].plan.density_per_m2 == 6.0
+    assert record.rounds[0].rule_check.passed is False
+    assert record.plan.density_per_m2 <= 4.5
+    assert record.decision.action == "lock"
+    assert record.decision.iteration == 1
 
 
 def test_agents_cannot_request_real_season_weather():

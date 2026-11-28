@@ -56,6 +56,12 @@ class SimulationResult(BaseModel):
     notes: str
 
 
+class PlanRound(BaseModel):
+    plan: Plan
+    rule_check: RuleCheckResult
+    expert: ExpertReview | None = None
+
+
 class CoordinatorDecision(BaseModel):
     action: Literal["revise", "lock"]
     reason: str
@@ -70,4 +76,5 @@ class RunRecord(BaseModel):
     expert: ExpertReview
     simulation: SimulationResult | None = None
     decision: CoordinatorDecision
+    rounds: list[PlanRound] = Field(default_factory=list)
     messages: list[dict] = Field(default_factory=list)

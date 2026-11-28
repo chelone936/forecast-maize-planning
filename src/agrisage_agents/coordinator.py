@@ -5,6 +5,7 @@ from agrisage_agents.rule_check import check_plan
 from agrisage_agents.schemas import (
     CoordinatorDecision,
     ExpertReview,
+    PlanRound,
     RuleCheckResult,
     RunRecord,
     SeasonContext,
@@ -20,15 +21,18 @@ def coordinate(context: SeasonContext, llm, max_rounds: int = 3) -> RunRecord:
     last_rules = RuleCheckResult(passed=False, violations=["no plan yet"])
     last_expert = ExpertReview(approved=False, concerns=["not reviewed"], suggestions=[])
     iteration = 0
+    rounds: list[PlanRound] = []
     while iteration < max_rounds:
         last_plan = planner_agent.run(brief, llm, messages, feedback)
         last_rules = check_plan(last_plan)
         if not last_rules.passed:
+            rounds.append(PlanRound(plan=last_plan, rule_check=last_rules))
             feedback = "Fix these rule violations:\n" + "\n".join(last_rules.violations)
             iteration += 1
             continue
         best = last_plan
         last_expert = expert_agent.run(last_plan, brief, llm, messages)
+        rounds.append(PlanRound(plan=last_plan, rule_check=last_rules, expert=last_expert))
         if not last_expert.approved:
             feedback = "The expert was not satisfied:\n" + "\n".join(last_expert.concerns + last_expert.suggestions)
             iteration += 1
@@ -47,6 +51,7 @@ def coordinate(context: SeasonContext, llm, max_rounds: int = 3) -> RunRecord:
             expert=last_expert,
             simulation=result,
             decision=decision,
+            rounds=rounds,
             messages=messages,
         )
     locked = best or last_plan
@@ -62,5 +67,6 @@ def coordinate(context: SeasonContext, llm, max_rounds: int = 3) -> RunRecord:
         expert=last_expert,
         simulation=None,
         decision=CoordinatorDecision(action="lock", reason=reason, iteration=iteration),
+        rounds=rounds,
         messages=messages,
     )
