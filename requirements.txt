@@ -9,5 +9,6 @@ matplotlib
 openpyxl
 pyyaml
 earthengine-api
+pydantic
 pytest
 apsimNGpy==1.5.6
