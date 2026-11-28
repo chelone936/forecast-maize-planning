@@ -27,6 +27,9 @@ class ClimateBrief(BaseModel):
     summary: str
     key_numbers: dict
     confidence: str
+    season_outlook: str = ""
+    crop_risks: list[str] = Field(default_factory=list)
+    satellite_note: str = ""
 
 
 class Plan(BaseModel):
@@ -34,7 +37,8 @@ class Plan(BaseModel):
     sowing_date: str
     density_per_m2: float
     fertilizer_n_kg_ha: float
-    rationale: str
+    rationale: str | dict
+    changes_from_previous: str = ""
 
 
 class RuleCheckResult(BaseModel):
@@ -46,6 +50,8 @@ class ExpertReview(BaseModel):
     approved: bool
     concerns: list[str] = Field(default_factory=list)
     suggestions: list[str] = Field(default_factory=list)
+    risk_level: str = ""
+    summary: str = ""
 
 
 class SimulationResult(BaseModel):
