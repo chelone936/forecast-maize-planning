@@ -17,6 +17,7 @@ log = logging.getLogger(__name__)
 # now returns 404. The same files are served from products/CHIRPS/v2.0.
 # The 1986 0.05-degree file is 1,048,703,228 bytes (about 1.0 GB).
 BASE = "https://data.chc.ucsb.edu/products/CHIRPS/v2.0/global_daily/netcdf"
+P05_BYTES = 1_048_703_228
 
 
 def year_url(year: int, res: str) -> str:
@@ -25,6 +26,15 @@ def year_url(year: int, res: str) -> str:
 
 def point_path(year: int, res: str) -> Path:
     return ROOT / "data" / "raw" / "chirps" / f"katumani_chirps_{year}_{res}.csv"
+
+
+def netcdf_is_complete(path: Path, res: str) -> bool:
+    """A short file is a partial download. p05 must reach the published 1986 size."""
+    if not path.exists() or path.stat().st_size == 0:
+        return False
+    if res == "p05":
+        return path.stat().st_size >= P05_BYTES
+    return True
 
 
 def _year_complete(path: Path, year: int) -> bool:
@@ -140,7 +150,15 @@ def download_point_files(first: int, last: int, res: str = "p05", lat=None, lon=
             frames.append(pd.read_csv(csv_path, parse_dates=["date"], index_col="date"))
             continue
         nc_path = ROOT / "data" / "raw" / "chirps" / f"chirps-v2.0.{year}.days_{res}.nc"
+        if nc_path.exists() and not netcdf_is_complete(nc_path, res):
+            log.warning(
+                "CHIRPS %s is only %d bytes, so this year will be downloaded again.",
+                nc_path.name,
+                nc_path.stat().st_size,
+            )
+            nc_path.unlink()
         if not nc_path.exists():
+            # A leftover .part file is resumed inside _stream. A finished year CSV was skipped above.
             _stream(year_url(year, res), nc_path)
         rain = extract_point(nc_path, lat, lon)
         out = rain.to_frame()
@@ -167,10 +185,9 @@ GEE_BAND = "precipitation"
 GEE_SCALE = 5566
 
 _AUTH_HELP = (
-    "Earth Engine is not ready. Sign up for Earth Engine for non-commercial/research use, "
-    "create or choose a Google Cloud project registered for Earth Engine, run `earthengine authenticate`, "
-    "and put that project id in config/local.yaml as gee_project. Copy config/local.example.yaml to make that file. "
-    "Do not commit it."
+    "CHIRPS was not downloaded. Create config/local.yaml by copying config/local.example.yaml "
+    "and set gee_project to a Google Cloud project registered for Earth Engine. "
+    "Then run: earthengine authenticate"
 )
 
 

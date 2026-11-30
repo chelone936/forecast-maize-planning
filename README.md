@@ -38,6 +38,7 @@ python scripts/check_power.py --start 1986 --end 1988
 python scripts/check_power.py --start 2001 --end 2024
 python scripts/check_chirps.py --start 1986 --end 1988
 python scripts/check_chirps.py --start 2001 --end 2024
+python scripts/get_sentinel.py --start 2015-10-01 --end 2015-12-31
 python scripts/make_met.py --start 2001 --end 2024
 python scripts/check_soil.py --start 2001 --end 2024
 python scripts/check_seas5.py --start 2015 --end 2015
@@ -49,7 +50,9 @@ pytest
 
 CHIRPS defaults to `--method gee`: one Earth Engine request per year for the single Katumani point. Before the first run, sign up for Earth Engine for non-commercial/research use, use a Google Cloud project registered for Earth Engine, run `earthengine authenticate`, and set `gee_project` in `config/local.yaml`.
 
-`--method files` is the fallback. It downloads the official global daily file (about 1.0 GB at 0.05°) and keeps only the nearest cell. `--res p25` selects the smaller 0.25° files. A finished year is skipped if you run the script again. The old folder `products/CHIRPS-2.0/` returns 404; the files are at `products/CHIRPS/v2.0/`.
+`--method files` is the fallback. It downloads the official global daily file (about 1.0 GB at 0.05°) and keeps only the nearest cell. `--res p25` selects the smaller 0.25° files. A year whose point CSV already has every day is skipped. A short netCDF is deleted and fetched again, and a `.part` file is resumed, so the partial 2004 download is not left as if it were finished. The old folder `products/CHIRPS-2.0/` returns 404; the files are at `products/CHIRPS/v2.0/`.
+
+`python scripts/get_sentinel.py --start 2015-10-01 --end 2015-12-31` writes Sentinel-2 NDVI and Sentinel-1 VV/VH under `data/processed/sentinel/`, with a README of the source, dates, and cloud counts. Without `gee_project` in `config/local.yaml` it stops and names that file.
 
 Outputs:
 

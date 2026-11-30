@@ -6,6 +6,7 @@ target year must never be given to the planning agents for that year.
 after the season.
 """
 
+import json
 import logging
 
 import pandas as pd
@@ -18,17 +19,98 @@ S2_COLLECTION = "COPERNICUS/S2_SR_HARMONIZED"
 S1_COLLECTION = "COPERNICUS/S1_GRD"
 # SCL: 4 vegetation, 5 not vegetated (bare soil), 6 water. Clouds and shadow are dropped.
 S2_KEEP_SCL = (4, 5, 6)
+# Scene cloud cover. An image at or above this, or with no percentage, is dropped.
+CLOUD_LIMIT = 80.0
+S2_COLUMNS = ["date", "ndvi", "cloud_free_fraction"]
+S1_COLUMNS = ["date", "vv_db", "vh_db", "orbit"]
 DEFAULT_START = "2017-01-01"
 DEFAULT_END = "2024-12-31"
 
 AUTH_HELP = (
-    "Earth Engine is not ready, so Sentinel was not downloaded.\n"
-    "1. Sign up for Earth Engine for non-commercial/research use.\n"
-    "2. Create or choose a Google Cloud project registered for Earth Engine.\n"
-    "3. Run: earthengine authenticate\n"
-    "4. Copy config/local.example.yaml to config/local.yaml and set gee_project to that project id.\n"
-    "Do not commit config/local.yaml."
+    "Sentinel was not downloaded. Create config/local.yaml by copying config/local.example.yaml "
+    "and set gee_project to a Google Cloud project registered for Earth Engine. "
+    "Then run: earthengine authenticate"
 )
+
+
+def pixel_is_clear(scl: int) -> bool:
+    """True for the scene classes kept in the NDVI mask."""
+    return int(scl) in S2_KEEP_SCL
+
+
+def cloud_image_counts(percentages, limit: float = CLOUD_LIMIT) -> dict:
+    """Images kept versus dropped. A missing cloud percentage is dropped."""
+    values = list(percentages)
+    kept = 0
+    for value in values:
+        if value is None or pd.isna(value):
+            continue
+        if float(value) <= limit:
+            kept += 1
+    seen = len(values)
+    return {"images_seen": seen, "images_kept": kept, "images_dropped": seen - kept}
+
+
+def as_sentinel_table(frame: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
+    missing = [name for name in columns if name not in frame.columns]
+    if missing:
+        raise ValueError(f"Sentinel table is missing {missing}. Columns: {list(frame.columns)}")
+    out = frame.loc[:, columns].copy()
+    out["date"] = pd.to_datetime(out["date"])
+    return out.sort_values("date")
+
+
+def readme_text(start: str, end: str, buffer_m: float, s2_counts: dict | None, s1_rows: int | None, orbit: str | None) -> str:
+    lines = [
+        "# Sentinel at Katumani",
+        "",
+        "Source: Google Earth Engine.",
+        f"Sentinel-2 collection: {S2_COLLECTION} (surface reflectance).",
+        f"Sentinel-1 collection: {S1_COLLECTION} (GRD).",
+        f"Area: a {buffer_m:.0f} m buffer around the site in config/site.yaml.",
+        f"Dates requested: {start} to {end}.",
+        "Earth Engine filterDate treats the end day as exclusive, so the request runs through the day after that date.",
+        "",
+        "Sentinel-2: an image is dropped when CLOUDY_PIXEL_PERCENTAGE is missing or above "
+        f"{CLOUD_LIMIT:.0f}. On a kept image, NDVI uses pixels with scene class 4 (vegetation), "
+        "5 (bare soil), or 6 (water). NDVI = (B8 - B4) / (B8 + B4), then the mean inside the buffer. "
+        "cloud_free_fraction is the share of those clear pixels.",
+        "",
+    ]
+    if s2_counts is None:
+        lines.append("Sentinel-2 image counts are not stated: a cached year did not store how many images were dropped.")
+    else:
+        lines.append(
+            f"Sentinel-2 images seen: {s2_counts['images_seen']}. "
+            f"Kept: {s2_counts['images_kept']}. "
+            f"Dropped for cloud: {s2_counts['images_dropped']}."
+        )
+    lines.extend([
+        "",
+        "Sentinel-1: IW mode, polarisations VV and VH. The value is the mean backscatter in dB inside the same buffer. "
+        "The orbit pass with more images (ascending or descending) is the one that is saved.",
+        "",
+    ])
+    if s1_rows is None:
+        lines.append("Sentinel-1 was not part of this run.")
+    else:
+        lines.append(f"Sentinel-1 dates saved: {s1_rows}. Orbit: {orbit}.")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def write_processed(filename: str, frame: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
+    folder = ROOT / "data" / "processed" / "sentinel"
+    folder.mkdir(parents=True, exist_ok=True)
+    if frame.empty:
+        frame = pd.DataFrame(columns=columns)
+    table = as_sentinel_table(frame, columns)
+    out = table.copy()
+    out["date"] = out["date"].dt.strftime("%Y-%m-%d")
+    path = folder / filename
+    out.to_csv(path, index=False)
+    log.info("Saved %s", path)
+    return table
 
 
 def issue_date(year: int) -> pd.Timestamp:
@@ -100,34 +182,63 @@ def _properties(collection, fields: list[str]) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def sentinel2_ndvi(start: str = DEFAULT_START, end: str = DEFAULT_END, buffer_m: float = 2000) -> pd.DataFrame:
-    """Mean NDVI inside the site buffer, one row per Sentinel-2 date."""
+def _add_counts(total: dict, piece: dict) -> None:
+    for key in total:
+        total[key] += int(piece[key])
+
+
+def _read_counts(path) -> dict | None:
+    note = path.with_suffix(".json")
+    if not note.exists():
+        return None
+    data = json.loads(note.read_text(encoding="utf-8"))
+    needed = {"images_seen", "images_kept", "images_dropped"}
+    if not needed.issubset(data):
+        return None
+    return {key: int(data[key]) for key in needed}
+
+
+def sentinel2_ndvi(start: str = DEFAULT_START, end: str = DEFAULT_END, buffer_m: float = 2000):
+    """Mean NDVI inside the site buffer, one row per kept Sentinel-2 date.
+
+    Returns the table and the image counts. Counts are None when a cached year
+    did not record how many images were dropped, so those numbers are not invented.
+    """
     ee = _ee()
     region = _region(ee, buffer_m)
     folder = ROOT / "data" / "raw" / "sentinel"
     folder.mkdir(parents=True, exist_ok=True)
     frames = []
+    total = {"images_seen": 0, "images_kept": 0, "images_dropped": 0}
+    counts_known = True
     for year in _years(start, end):
         path = folder / f"s2_ndvi_{year}.csv"
         cached = _cached(path, year, start, end)
         if cached is not None:
             frames.append(cached)
+            saved = _read_counts(path)
+            if saved is None:
+                counts_known = False
+            else:
+                _add_counts(total, saved)
             continue
         y0, y1 = _year_bounds(year, start, end)
-        collection = (
-            ee.ImageCollection(S2_COLLECTION)
-            .filterBounds(region)
-            .filterDate(y0, y1)
-            .map(_s2_image(ee, region))
-        )
+        raw = ee.ImageCollection(S2_COLLECTION).filterBounds(region).filterDate(y0, y1)
+        seen = int(raw.size().getInfo())
+        kept_images = raw.filter(ee.Filter.lte("CLOUDY_PIXEL_PERCENTAGE", CLOUD_LIMIT))
+        kept_n = int(kept_images.size().getInfo())
+        piece = {"images_seen": seen, "images_kept": kept_n, "images_dropped": seen - kept_n}
+        collection = kept_images.map(_s2_image(ee, region))
         frame = _properties(collection, ["date", "ndvi", "cloud_free_fraction"])
         frame.to_csv(path, index=False)
-        log.info("Saved %s (%d images)", path.name, len(frame))
+        path.with_suffix(".json").write_text(json.dumps(piece) + "\n", encoding="utf-8")
+        log.info("Saved %s (%d images kept, %d dropped)", path.name, piece["images_kept"], piece["images_dropped"])
+        _add_counts(total, piece)
         frames.append(frame)
     combined = _combine(frames)
     out = folder / f"s2_ndvi_{pd.Timestamp(start):%Y%m%d}_{pd.Timestamp(end):%Y%m%d}.csv"
     combined.to_csv(out, index=False)
-    return combined
+    return combined, (total if counts_known else None)
 
 
 def _s2_image(ee, region):
@@ -149,7 +260,7 @@ def _s2_image(ee, region):
     return attach
 
 
-def sentinel1_backscatter(start: str = DEFAULT_START, end: str = DEFAULT_END, buffer_m: float = 2000) -> pd.DataFrame:
+def sentinel1_backscatter(start: str = DEFAULT_START, end: str = DEFAULT_END, buffer_m: float = 2000):
     """Mean VV and VH backscatter in dB. Radar sees soil moisture and crop structure through clouds."""
     ee = _ee()
     region = _region(ee, buffer_m)
@@ -173,7 +284,7 @@ def sentinel1_backscatter(start: str = DEFAULT_START, end: str = DEFAULT_END, bu
     combined = _combine(frames)
     out = folder / f"s1_{orbit.lower()}_{pd.Timestamp(start):%Y%m%d}_{pd.Timestamp(end):%Y%m%d}.csv"
     combined.to_csv(out, index=False)
-    return combined
+    return combined, orbit
 
 
 def _s1_collection(ee, region, start: str, end: str, orbit: str):

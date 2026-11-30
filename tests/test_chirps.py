@@ -2,9 +2,10 @@
 
 import numpy as np
 import pandas as pd
+import pytest
 import xarray as xr
 
-from agrisage_data.chirps import extract_point, region_to_frame
+from agrisage_data.chirps import _gee_project, _year_complete, extract_point, netcdf_is_complete, region_to_frame
 
 
 def test_extract_nearest_cell(tmp_path):
@@ -22,6 +23,21 @@ def test_extract_nearest_cell(tmp_path):
     ds.to_netcdf(path)
     rain = extract_point(path, lat=-1.58, lon=37.24)
     assert list(rain.round(3)) == [5.0, 8.0]
+
+
+def test_partial_chirps_year_is_not_treated_as_done(tmp_path):
+    short = tmp_path / "chirps.nc"
+    short.write_bytes(b"x" * 100)
+    assert netcdf_is_complete(short, "p05") is False
+    csv_path = tmp_path / "katumani_chirps_2004_p05.csv"
+    pd.DataFrame({"date": ["2004-01-01"], "rain": [1.0]}).to_csv(csv_path, index=False)
+    assert _year_complete(csv_path, 2004) is False
+
+
+def test_chirps_gee_names_the_missing_config(monkeypatch):
+    monkeypatch.setattr("agrisage_data.chirps.load_local", lambda: {})
+    with pytest.raises(RuntimeError, match="config/local.yaml"):
+        _gee_project()
 
 
 def test_region_table_uses_milliseconds():
