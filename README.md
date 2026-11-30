@@ -1,6 +1,8 @@
-# Agri-SAGE Kenya — data setup
+# Agri-SAGE Kenya
 
-Agents will later plan a maize season at **Katumani** (eastern Kenya) using only a seasonal forecast issued on **1 September**. This repository downloads the weather and forecasts, cleans them, and checks them against the real Katumani station record. It does not run the planning agents or APSIM.
+LLM agents plan one maize season at **Katumani** (eastern Kenya), the short rains of October–December, using only a seasonal forecast issued on **1 September**. The coordinator calls climate, planner, rule check, expert, then a simulator. Agents do not call each other, and they never see the real October–December weather. That weather is for scoring after the plan is locked.
+
+The loop runs end to end on canned replies. No model provider is connected. If `data/processed/forecasts/seas5_<year>.json` is missing, the run uses a labelled demo forecast (`source=demo`). The simulator is still a stub: its yields are a fixed function of plant density, not an APSIM run.
 
 Rain comes from CHIRPS. Sunlight and temperature come from NASA POWER. Seasonal forecasts come from ECMWF SEAS5. A correction or a climatology for year Y never uses year Y (leave-one-out).
 
@@ -20,7 +22,15 @@ pip install -e .
 
 ## How to run
 
-Run these from the project folder, with the virtual environment active. Every script accepts `--start` and `--end` (years). Try a short span before a long one.
+From the project folder, with the virtual environment active.
+
+Plan one season. Replies are canned. The saved run is `outputs/runs/<year>_<time>.json`, and the forecast source is in that file.
+
+```powershell
+python scripts/run_season.py --year 2015
+```
+
+Data checks take `--start` and `--end` (years). Try a short span before a long one.
 
 ```powershell
 python scripts/explore_station.py --start 1986 --end 1988
@@ -57,7 +67,7 @@ Outputs:
 - **SEAS5** — the 1 September seasonal forecast. Not downloaded until a Copernicus key exists.
 - **Field trials** — spreadsheets you place in `data/raw/trials`. The folder is empty until then.
 
-## Known limitations
+## Known limits
 
 - The POWER cell is at **1328 m**, not the 1600 m in `config/site.yaml`. Over 1986–1988, POWER maximum temperature averaged **3.2 °C** warmer than the gauge and minimum temperature **2.1 °C** warmer. Both are more than 1 °C. See `config/findings.md`.
 - POWER rainfall is not used. In the dry 1987 long rains it was 292 mm against 119 mm at the gauge.
