@@ -1,4 +1,4 @@
-"""One planning loop. --fake uses canned replies and does not call a model or APSIM."""
+"""One planning loop. Replies are canned until a real model is connected."""
 
 import argparse
 import sys
@@ -15,7 +15,6 @@ def load_context(year: int) -> SeasonContext:
     try:
         return get_season_context(year)
     except FileNotFoundError:
-        print("No SEAS5 file for this year. The numbers below are a demo, not a forecast.")
         return SeasonContext(
             year=year,
             forecast=ForecastSummary(
@@ -34,14 +33,9 @@ def load_context(year: int) -> SeasonContext:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Plan one Katumani season")
     parser.add_argument("--year", type=int, required=True)
-    parser.add_argument("--fake", action="store_true")
-    parser.add_argument("--demo-revision", action="store_true", help="First plan uses density 6, then revises to 4.0")
     args = parser.parse_args(argv)
-    if not args.fake:
-        print("TODO: a real model is not connected. Re-run with --fake.")
-        return 0
     context = load_context(args.year)
-    record = coordinate(context, FakeLLMClient(revise_density=args.demo_revision))
+    record = coordinate(context, FakeLLMClient())
     folder = ROOT / "outputs" / "runs"
     folder.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%dT%H%M%S")

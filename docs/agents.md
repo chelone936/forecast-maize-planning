@@ -28,7 +28,7 @@ Runs the locked candidate plan in APSIM across the 25 bias-corrected SEAS5 membe
 
 Calls the steps in order: climate, planner, rule check, expert, simulator. It sends violations or concerns back to the planner. It locks the plan when the rules pass, the expert approves, and the simulated p10 yield is not unacceptably low (that threshold is still TODO). Otherwise it revises, for at most 3 rounds, then locks the best plan that passed the rules and records why. Every message is saved in the RunRecord.
 
-`FakeLLMClient` returns canned JSON in these shapes. With no flags, the expert first rejects a density that is high for a season that is not clearly wet, and the planner revises to 3.5 plants/m². `revise_density=True` (the `--demo-revision` flag) instead proposes 6.0, fails the rule check, then revises to 4.0. `expert_approved=False` rejects every review so the coordinator stops after 3 rounds.
+Run `python scripts/run_season.py --year 2015`. Replies are canned. The expert first rejects a density that is high for a season that is not clearly wet, and the planner revises to 3.5 plants/m². `expert_approved=False` rejects every review so the coordinator stops after 3 rounds.
 
 ## Flow
 
