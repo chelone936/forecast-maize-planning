@@ -13,6 +13,17 @@ def load_site(path: Path | None = None) -> dict:
         return yaml.safe_load(f)
 
 
+def apsimx_path() -> Path:
+    """The APSIM file named in config/site.yaml. Not renamed on disk."""
+    rel = load_site().get("apsimx")
+    if not rel:
+        raise RuntimeError("config/site.yaml has no apsimx entry.")
+    found = Path(rel)
+    if not found.is_absolute():
+        found = ROOT / found
+    return found
+
+
 def load_local(path: Path | None = None) -> dict:
     """Machine settings. Missing file means none are set. Never committed."""
     path = Path(path) if path else ROOT / "config" / "local.yaml"

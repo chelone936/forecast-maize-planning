@@ -7,7 +7,7 @@ from pathlib import Path
 import pandas as pd
 import requests
 
-from agrisage_data.site import ROOT, load_site
+from agrisage_data.site import ROOT, apsimx_path, load_site
 
 log = logging.getLogger(__name__)
 
@@ -32,7 +32,7 @@ def _find_soil(node, path):
 
 
 def read_katumani_profile(path=None) -> pd.DataFrame:
-    path = Path(path) if path else ROOT / "data" / "raw" / "apsim" / "Maize.apsimx"
+    path = Path(path) if path else apsimx_path()
     data = json.loads(path.read_text(encoding="utf-8"))
     soil = _find_soil(data, [])
     if soil is None:

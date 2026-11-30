@@ -62,7 +62,7 @@ Outputs:
 - **Katumani station file** — daily gauge weather for late 1985 to mid-1989, used only to check the other products.
 - **NASA POWER** — daily sunlight, maximum temperature, and minimum temperature on a grid cell at the site.
 - **CHIRPS** — daily satellite-gauge rainfall on the nearest 0.05° cell. This is the rain in the APSIM weather file.
-- **APSIM soil profile** — the nine Katumani layers already stored in `Maize.apsimx`.
+- **APSIM soil profile** — the nine Katumani layers in the file named by `apsimx` in `config/site.yaml` (`data/raw/apsim/Maize.apsimx`).
 - **SoilGrids** — an independent soil map, saved once and reused.
 - **SEAS5** — the 1 September seasonal forecast. Not downloaded until a Copernicus key exists.
 - **Field trials** — spreadsheets you place in `data/raw/trials`. The folder is empty until then.

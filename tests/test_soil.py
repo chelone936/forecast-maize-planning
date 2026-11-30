@@ -2,7 +2,13 @@
 
 import pytest
 
+from agrisage_data.site import apsimx_path
 from agrisage_data.soil import read_katumani_profile
+
+
+def test_configured_apsim_file_exists():
+    path = apsimx_path()
+    assert path.is_file(), f"APSIM file from config/site.yaml apsimx is missing: {path}"
 
 
 def test_profile_water():

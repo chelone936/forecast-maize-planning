@@ -22,7 +22,7 @@ An agronomist for dry, mid-altitude eastern Kenya. The rule check has already be
 
 ## Simulator (tool)
 
-Runs the locked candidate plan in APSIM across the 25 bias-corrected SEAS5 member weather files (real weather to 31 August, forecast from 1 September). It returns the yield distribution: median, p10 (a bad year), and p90. This is still a stub. The current numbers are a fixed function of density, not a crop run. The real call will use apsimNGpy, `data/raw/apsim/katumani_base.apsimx`, and the 25 member files.
+Runs the locked candidate plan in APSIM across the 25 bias-corrected SEAS5 member weather files (real weather to 31 August, forecast from 1 September). It returns the yield distribution: median, p10 (a bad year), and p90. This is still a stub. The current numbers are a fixed function of density, not a crop run. The real call will use apsimNGpy, the file named by `apsimx` in `config/site.yaml` (`data/raw/apsim/Maize.apsimx`), and the 25 member files.
 
 ## Coordinator (code)
 

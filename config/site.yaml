@@ -7,3 +7,4 @@ check_years: [1986, 1988]    # years covered by the real station file
 forecast_issue_month: 9      # 1 September
 season_months: [10, 11, 12]  # short rains
 seas5_members: 25            # use first 25 members for every year
+apsimx: data/raw/apsim/Maize.apsimx
