@@ -46,6 +46,12 @@ def main(argv=None) -> int:
 
 
 def print_demo(record: RunRecord, path) -> None:
+    source = record.context.forecast.source
+    if source == "demo":
+        print(f"Forecast: demo (no data/processed/forecasts/seas5_{record.context.year}.json)")
+    else:
+        print(f"Forecast: {source}")
+    print()
     print("Climate brief")
     print(f"  {record.brief.summary}")
     print(f"  Confidence: {record.brief.confidence}")

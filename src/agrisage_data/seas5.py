@@ -126,8 +126,23 @@ def _grib_opens(path: Path) -> bool:
         return False
 
 
+def cds_config_path() -> Path:
+    return Path.home() / ".cdsapirc"
+
+
+def require_cds_key() -> Path:
+    path = cds_config_path()
+    if not path.is_file():
+        raise RuntimeError(
+            f"SEAS5 was not downloaded. Create {path} with your Copernicus CDS key "
+            "(do not commit it) and accept the licence for seasonal-original-single-levels."
+        )
+    return path
+
+
 def download(year: int) -> None:
     """One CDS request per variable. System 51, then system 5 if 51 fails."""
+    require_cds_key()
     import cdsapi
 
     client = cdsapi.Client()
@@ -323,6 +338,7 @@ def summary(year: int, real_ond: pd.Series, corrected: pd.DataFrame, system: str
         "median_rain_mm": round(float(totals.median()), 1),
         "members": int(totals.shape[0]),
         "system": system,
+        "source": "seas5",
     }
     # Rounding can make the three chances miss 1 by a tiny amount. Put the remainder on normal.
     gap = round(1 - (payload["chance_dry"] + payload["chance_normal"] + payload["chance_wet"]), 4)

@@ -2,7 +2,7 @@
 
 import argparse
 import logging
-from pathlib import Path
+import sys
 
 import matplotlib
 
@@ -18,6 +18,7 @@ from agrisage_data.seas5 import (
     daily_path,
     download,
     member_met_files,
+    require_cds_key,
     summary,
     system_for,
     to_daily,
@@ -62,19 +63,15 @@ def main():
     site = load_site()
     checks = ROOT / "outputs" / "checks"
     checks.mkdir(parents=True, exist_ok=True)
-    key = Path.home() / ".cdsapirc"
     years = list(range(args.start, args.end + 1))
 
     if not args.skip_download:
-        if not key.exists():
-            message = (
-                "# SEAS5\n\n"
-                "No Copernicus key file at ~/.cdsapirc, so no forecast was downloaded.\n"
-                "Create that file yourself (it must not be committed), accept the dataset licence, then re-run this script.\n"
-            )
-            (checks / "seas5.md").write_text(message, encoding="utf-8")
-            log.error("Missing %s. Stopped before any SEAS5 request.", key)
-            return
+        try:
+            require_cds_key()
+        except RuntimeError as exc:
+            (checks / "seas5.md").write_text(f"# SEAS5\n\n{exc}\n", encoding="utf-8")
+            print(exc)
+            sys.exit(1)
         for year in years:
             download(year)
             to_daily(year)

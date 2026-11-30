@@ -1,14 +1,19 @@
 """Leave-one-out corrections must ignore the year they are correcting."""
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
+import pytest
 
 from agrisage_data.seas5 import (
     chances,
     leave_one_out_offset,
     leave_one_out_scale,
+    require_cds_key,
     running_to_daily,
     stitch_member,
+    summary,
     tercile_edges,
 )
 
@@ -65,3 +70,22 @@ def test_member_file_covers_the_year():
     assert stitched.loc[pd.Timestamp("2015-01-15"), "rain"] == 1.0
     assert stitched.loc[pd.Timestamp("2015-09-15"), "rain"] == 2.0
     assert np.isfinite(stitched.to_numpy()).all()
+
+
+def test_missing_cds_key_names_the_file(monkeypatch, tmp_path):
+    monkeypatch.setattr("agrisage_data.seas5.Path.home", lambda: tmp_path)
+    with pytest.raises(RuntimeError, match="cdsapirc"):
+        require_cds_key()
+
+
+def test_summary_labels_the_forecast_seas5(tmp_path, monkeypatch):
+    monkeypatch.setattr("agrisage_data.seas5.summary_path", lambda year: tmp_path / f"seas5_{year}.json")
+    real = pd.Series({2014: 200.0, 2015: 300.0, 2016: 400.0})
+    dates = pd.date_range("2015-10-01", "2015-12-31", freq="D")
+    rows = []
+    for member in range(3):
+        for date in dates:
+            rows.append({"date": date, "member": member, "rain": 1.0})
+    payload = summary(2015, real, pd.DataFrame(rows), "51")
+    assert payload["source"] == "seas5"
+    assert Path(tmp_path / "seas5_2015.json").is_file()
