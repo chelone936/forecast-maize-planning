@@ -7,7 +7,10 @@ import pandas as pd
 import pytest
 
 from agrisage_data.met import fill_short_gaps, tav_amp, write_met
+from agrisage_data.site import load_site
 from agrisage_data.station import read_met
+from agrisage_data.weather import real_weather
+from scripts.make_met import build_from_disk, check_met
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILT = ROOT / "data" / "processed" / "met" / "katumani_2001_2024.met"
@@ -43,6 +46,20 @@ def test_write_read_round_trip(tmp_path):
     write_met(df, path, lat=-1.58)
     got = read_met(path)
     pd.testing.assert_frame_equal(got, df, check_freq=False, atol=1e-3, rtol=0)
+
+
+def test_year_on_disk_builds_a_valid_met(tmp_path):
+    year = 2001
+    weather = build_from_disk(year)
+    raw = real_weather(year, year, corrected=False)
+    assert not weather["maxt"].equals(raw["maxt"])
+    path = tmp_path / f"katumani_{year}.met"
+    lat = float(load_site()["lat"])
+    write_met(weather, path, lat)
+    df = check_met(path, year, lat)
+    assert len(df) == 365
+    text = path.read_text(encoding="utf-8")
+    assert text.splitlines()[0] == "[weather.met.weather]"
 
 
 def test_built_file_is_complete():

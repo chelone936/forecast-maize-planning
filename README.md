@@ -40,6 +40,7 @@ python scripts/check_chirps.py --start 1986 --end 1988
 python scripts/check_chirps.py --start 2001 --end 2024
 python scripts/get_sentinel.py --start 2015-10-01 --end 2015-12-31
 python scripts/make_met.py --start 2001 --end 2024
+python scripts/make_met.py --from-disk --year 2001
 python scripts/check_soil.py --start 2001 --end 2024
 python scripts/check_seas5.py --start 2015 --end 2015
 python scripts/check_seas5.py --start 2001 --end 2024
@@ -53,6 +54,8 @@ CHIRPS defaults to `--method gee`: one Earth Engine request per year for the sin
 `--method files` is the fallback. It downloads the official global daily file (about 1.0 GB at 0.05°) and keeps only the nearest cell. `--res p25` selects the smaller 0.25° files. A year whose point CSV already has every day is skipped. A short netCDF is deleted and fetched again, and a `.part` file is resumed, so the partial 2004 download is not left as if it were finished. The old folder `products/CHIRPS-2.0/` returns 404; the files are at `products/CHIRPS/v2.0/`.
 
 `python scripts/get_sentinel.py --start 2015-10-01 --end 2015-12-31` writes Sentinel-2 NDVI and Sentinel-1 VV/VH under `data/processed/sentinel/`, with a README of the source, dates, and cloud counts. Without `gee_project` in `config/local.yaml` it stops and names that file.
+
+`python scripts/make_met.py --from-disk --year 2001` builds one APSIM weather file from NASA POWER, with the monthly station offsets applied, and from CHIRPS rain already on disk. It does not download. 2001–2003 are the years that currently have both.
 
 Outputs:
 
