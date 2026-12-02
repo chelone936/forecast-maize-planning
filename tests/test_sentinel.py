@@ -16,6 +16,7 @@ from agrisage_data.sentinel import (
     table_from_properties,
 )
 from scripts.get_sentinel import main as sentinel_main
+from scripts.meeting_figures import scene_table
 
 
 def test_available_to_agents_drops_the_issue_date_and_after():
@@ -136,6 +137,22 @@ def test_cloud_counts_are_read_per_year(tmp_path):
         {"year": 2018, "images_seen": 4, "images_kept": 4, "images_dropped": 0},
         {"year": 2019, "images_seen": 10, "images_kept": 7, "images_dropped": 3},
     ]
+
+
+def test_scene_table_keeps_october_to_december_and_labels_the_year_drop():
+    frame = pd.DataFrame({
+        "date": ["2019-09-30", "2019-10-02", "2019-10-02", "2019-12-31", "2020-01-05"],
+        "ndvi": [0.1, 0.2, 0.3, 0.4, 0.5],
+    })
+    table = scene_table(
+        [{"year": 2019, "images_seen": 10, "images_kept": 7, "images_dropped": 3}],
+        frame,
+    )
+    row = table.loc[table["season"] == 2019].iloc[0]
+    assert row["kept_scenes_oct_dec"] == 3
+    assert row["kept_dates_oct_dec"] == 2
+    assert row["calendar_year_dropped"] == 3
+    assert "calendar year" in row["dropped_scope"]
 
 
 def test_sentinel_script_stops_without_a_project(capsys, monkeypatch):
