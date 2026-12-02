@@ -1,6 +1,7 @@
 """Rule check, revision cap, leakage, and one fake season."""
 
 import json
+import sqlite3
 
 import pytest
 
@@ -9,6 +10,7 @@ from agrisage_agents.data_access import get_season_context, real_season_weather
 from agrisage_agents.llm import FakeLLMClient
 from agrisage_agents.rule_check import check_plan
 from agrisage_agents.schemas import ForecastSummary, Plan, SeasonContext
+from agrisage_agents.simulator import models_exe, write_plan_file, yield_kg_ha
 from scripts.run_season import load_context, main as run_season_main
 
 
@@ -49,8 +51,9 @@ def test_coordinator_locks_after_3_rounds():
 
 
 def test_fake_season_completes(capsys):
-    assert run_season_main(["--year", "2015"]) == 0
+    assert run_season_main(["--year", "2015", "--simulator", "stub"]) == 0
     out = capsys.readouterr().out
+    assert "LLM: canned" in out
     assert "Forecast: demo" in out
     assert "Climate brief" in out
     assert "Decision" in out
@@ -59,7 +62,7 @@ def test_fake_season_completes(capsys):
 
 
 def test_demo_revision_fixes_density_6():
-    record = coordinate(_context(), FakeLLMClient(revise_density=True))
+    record = coordinate(_context(), FakeLLMClient(revise_density=True), simulator_mode="stub")
     assert record.rounds[0].plan.density_per_m2 == 6.0
     assert record.rounds[0].rule_check.passed is False
     assert record.plan.density_per_m2 <= 4.5
@@ -98,3 +101,74 @@ def test_saved_forecast_is_used_when_the_file_exists(tmp_path, monkeypatch):
 def test_agents_cannot_request_real_season_weather():
     with pytest.raises(RuntimeError, match="October"):
         real_season_weather(2015)
+
+
+def _plan() -> Plan:
+    return Plan(
+        variety="Katumani",
+        sowing_date="2017-11-15",
+        density_per_m2=2.18,
+        fertilizer_n_kg_ha=0,
+        rationale="test",
+    )
+
+
+def _apsimx() -> dict:
+    return {
+        "$type": "Models.Core.Simulations, Models",
+        "Name": "Simulations",
+        "Children": [
+            {"$type": "Models.Storage.DataStore, Models", "Name": "DataStore", "Children": []},
+            {
+                "$type": "Models.Core.Simulation, Models",
+                "Name": "JMW2Katumani",
+                "Children": [
+                    {"Name": "Weather", "FileName": "old.met"},
+                    {"Name": "clock", "Start": "1988-01-01T00:00:00", "End": "1988-09-30T00:00:00"},
+                    {
+                        "Name": "Field",
+                        "Children": [
+                            {"Name": "Sowing", "OperationsList": []},
+                            {"Name": "NRate", "OperationsList": []},
+                        ],
+                    },
+                ],
+            },
+        ],
+    }
+
+
+def test_plan_file_sets_variety_sowing_density_nitrogen_and_met(tmp_path):
+    source = tmp_path / "Maize.apsimx"
+    source.write_text(json.dumps(_apsimx()), encoding="utf-8")
+    dest = tmp_path / "plan.apsimx"
+    write_plan_file(source, dest, _plan(), tmp_path / "katumani_2017.met")
+    edited = json.loads(dest.read_text(encoding="utf-8"))
+    names = [child["Name"] for child in edited["Children"]]
+    assert names == ["DataStore", "JMW2Katumani"]
+    simulation = edited["Children"][1]
+    assert simulation["Children"][0]["FileName"].endswith("katumani_2017.met")
+    assert simulation["Children"][1]["Start"] == "2017-01-01T00:00:00"
+    assert simulation["Children"][1]["End"] == "2018-06-30T00:00:00"
+    sowing = simulation["Children"][2]["Children"][0]["OperationsList"][0]
+    nitrogen = simulation["Children"][2]["Children"][1]["OperationsList"][0]
+    assert 'cultivar:"Katumani"' in sowing["Action"]
+    assert "population:2.18" in sowing["Action"]
+    assert sowing["Date"] == "2017-11-15"
+    assert 'Apply(0, "NH4NO3N", 10)' in nitrogen["Action"]
+
+
+def test_yield_is_read_from_grain_weight(tmp_path):
+    db_path = tmp_path / "plan.db"
+    connection = sqlite3.connect(db_path)
+    connection.execute("CREATE TABLE HarvestReport (GrainWt REAL)")
+    connection.execute("INSERT INTO HarvestReport (GrainWt) VALUES (250.5)")
+    connection.commit()
+    connection.close()
+    assert yield_kg_ha(db_path) == 2505.0
+
+
+def test_missing_apsim_bin_names_the_setting(monkeypatch):
+    monkeypatch.setattr("agrisage_agents.simulator.load_local", lambda: {})
+    with pytest.raises(RuntimeError, match="apsim_bin"):
+        models_exe()

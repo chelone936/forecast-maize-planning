@@ -84,3 +84,4 @@ class RunRecord(BaseModel):
     decision: CoordinatorDecision
     rounds: list[PlanRound] = Field(default_factory=list)
     messages: list[dict] = Field(default_factory=list)
+    model_name: str = ""

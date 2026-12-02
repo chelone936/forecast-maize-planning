@@ -12,7 +12,7 @@ from agrisage_agents.schemas import (
 )
 
 
-def coordinate(context: SeasonContext, llm, max_rounds: int = 3) -> RunRecord:
+def coordinate(context: SeasonContext, llm, max_rounds: int = 3, simulator_mode: str = "apsim", weather_files=None) -> RunRecord:
     messages: list[dict] = []
     brief = climate_agent.run(context, llm, messages)
     feedback = ""
@@ -37,7 +37,11 @@ def coordinate(context: SeasonContext, llm, max_rounds: int = 3) -> RunRecord:
             feedback = "The expert was not satisfied:\n" + "\n".join(last_expert.concerns + last_expert.suggestions)
             iteration += 1
             continue
-        result = simulator.run_plan(last_plan, weather_files=[])
+        result = simulator.run_plan(
+            last_plan,
+            weather_files=list(weather_files or []),
+            stub=simulator_mode == "stub",
+        )
         decision = CoordinatorDecision(
             action="lock",
             reason="The plan passed the rules and the expert approved it.",

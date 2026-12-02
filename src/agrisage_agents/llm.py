@@ -1,9 +1,19 @@
-"""LLM calls. FakeLLMClient runs the loop with no network. No vendor is chosen yet."""
+"""LLM calls. FakeLLMClient runs the loop with no network.
+
+RealLLMClient calls Gemini. The key is read from GEMINI_API_KEY.
+Qwen and Claude can be added later as other LLMClient classes. They are not here.
+"""
 
 import json
+import os
+import urllib.error
+import urllib.request
 
 
 class LLMClient:
+    model_name = ""
+    last_raw = ""
+
     def complete(self, system_prompt: str, user_prompt: str) -> str:
         raise NotImplementedError
 
@@ -22,11 +32,16 @@ class FakeLLMClient(LLMClient):
 
     def complete(self, system_prompt: str, user_prompt: str) -> str:
         del user_prompt
+        self.model_name = "canned"
         if "ExpertReview" in system_prompt:
-            return self._review()
+            return self._remember(self._review())
         if "climate analyst" in system_prompt:
-            return self._brief()
-        return self._next_plan()
+            return self._remember(self._brief())
+        return self._remember(self._next_plan())
+
+    def _remember(self, reply: str) -> str:
+        self.last_raw = reply
+        return reply
 
     def _brief(self) -> str:
         return json.dumps({
@@ -106,14 +121,138 @@ class FakeLLMClient(LLMClient):
         })
 
 
+def choose_flash_model(models: list[dict]) -> str:
+    """Pick a flash model from the list the key can see. No name is hard-coded."""
+    names = []
+    for model in models:
+        name = str(model.get("name") or "")
+        methods = model.get("supportedGenerationMethods") or []
+        if methods and "generateContent" not in methods:
+            continue
+        if "flash" in name.lower():
+            names.append(name)
+    if not names:
+        available = [str(model.get("name") or "") for model in models]
+        raise RuntimeError(f"No Gemini flash model is available to this key. Models: {available}")
+
+    def rank(name: str) -> tuple:
+        low = name.lower()
+        return ("lite" in low, "preview" in low, "exp" in low, len(name), name)
+
+    return sorted(names, key=rank)[0]
+
+
+def _redact(text: str, api_key: str) -> str:
+    if api_key:
+        text = text.replace(api_key, "REDACTED")
+    return text[:500]
+
+
+def _retryable(status: int, body: str) -> bool:
+    low = body.lower()
+    return status in {429, 500, 503} or "resource_exhausted" in low or "quota" in low or "rate limit" in low
+
+
+def _limit_message(status: int, body: str, api_key: str) -> str:
+    detail = _redact(body, api_key)
+    if status == 429 or "quota" in body.lower() or "resource_exhausted" in body.lower() or "rate" in body.lower():
+        return (
+            "Gemini refused the call because of a rate limit or the free-tier quota. "
+            f"Retried 3 times. HTTP {status}. {detail}"
+        )
+    return f"Gemini HTTP {status}. {detail}"
+
+
+def urllib_transport(method: str, url: str, headers: dict, body: bytes | None = None) -> tuple[int, str]:
+    request = urllib.request.Request(url, data=body, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return response.status, response.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read().decode("utf-8", errors="replace")
+
+
 class RealLLMClient(LLMClient):
+    """Gemini. The model is chosen by listing the models the key can use."""
+
+    def __init__(self, api_key: str | None = None, transport=None, sleep=None):
+        if api_key is None:
+            api_key = os.environ.get("GEMINI_API_KEY", "")
+        self.api_key = api_key or ""
+        if not self.api_key:
+            raise RuntimeError("GEMINI_API_KEY is not set. The Gemini client was not called.")
+        self.transport = transport or urllib_transport
+        self.sleep = sleep or _sleep
+        self.model_name = ""
+        self.last_raw = ""
+
     def complete(self, system_prompt: str, user_prompt: str) -> str:
-        # TODO: connect a model provider. No vendor is selected.
-        raise NotImplementedError("TODO: connect a model provider. No vendor is selected.")
+        if not self.model_name:
+            self.model_name = choose_flash_model(self._list_models())
+        url = f"https://generativelanguage.googleapis.com/v1beta/{self.model_name}:generateContent"
+        payload = {
+            "systemInstruction": {"parts": [{"text": system_prompt}]},
+            "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+        }
+        body = self._call("POST", url, payload)
+        self.last_raw = body
+        try:
+            parsed = json.loads(body)
+            return parsed["candidates"][0]["content"]["parts"][0]["text"]
+        except (KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
+            raise RuntimeError(f"Gemini reply could not be read. {_redact(body, self.api_key)}") from exc
+
+    def _list_models(self) -> list[dict]:
+        models = []
+        page = ""
+        for _ in range(5):
+            url = "https://generativelanguage.googleapis.com/v1beta/models"
+            if page:
+                url = f"{url}?pageToken={page}"
+            body = self._call("GET", url, None)
+            parsed = json.loads(body)
+            models.extend(parsed.get("models") or [])
+            page = parsed.get("nextPageToken") or ""
+            if not page:
+                break
+        return models
+
+    def _call(self, method: str, url: str, payload: dict | None) -> str:
+        headers = {"x-goog-api-key": self.api_key}
+        data = None
+        if payload is not None:
+            data = json.dumps(payload).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        delay = 1
+        last_status = 0
+        last_body = ""
+        for attempt in range(4):
+            status, body = self.transport(method, url, headers, data)
+            self.last_raw = body
+            if status == 200:
+                return body
+            last_status, last_body = status, body
+            if not _retryable(status, body) or attempt == 3:
+                break
+            self.sleep(delay)
+            delay *= 2
+        raise RuntimeError(_limit_message(last_status, last_body, self.api_key))
+
+
+def _sleep(seconds: float) -> None:
+    import time
+
+    time.sleep(seconds)
 
 
 def ask(llm: LLMClient, system_prompt: str, user_prompt: str, messages: list) -> str:
+    messages.append({"role": "system", "content": system_prompt})
     messages.append({"role": "user", "content": user_prompt})
     reply = llm.complete(system_prompt, user_prompt)
-    messages.append({"role": "assistant", "content": reply})
+    messages.append({
+        "role": "assistant",
+        "content": reply,
+        "raw": getattr(llm, "last_raw", reply),
+        "model": getattr(llm, "model_name", ""),
+    })
     return reply

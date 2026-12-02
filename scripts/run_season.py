@@ -1,4 +1,4 @@
-"""One planning loop. Replies are canned until a real model is connected."""
+"""One planning loop. Canned replies are the default. --llm gemini uses GEMINI_API_KEY."""
 
 import argparse
 import sys
@@ -6,7 +6,7 @@ from datetime import datetime
 
 from agrisage_agents.coordinator import coordinate
 from agrisage_agents.data_access import get_season_context
-from agrisage_agents.llm import FakeLLMClient
+from agrisage_agents.llm import FakeLLMClient, RealLLMClient
 from agrisage_agents.schemas import ForecastSummary, RunRecord, SeasonContext
 from agrisage_data.site import ROOT
 
@@ -33,9 +33,19 @@ def load_context(year: int) -> SeasonContext:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Plan one Katumani season")
     parser.add_argument("--year", type=int, required=True)
+    parser.add_argument("--llm", choices=["canned", "gemini"], default="canned")
+    parser.add_argument("--simulator", choices=["apsim", "stub"], default="apsim")
     args = parser.parse_args(argv)
-    context = load_context(args.year)
-    record = coordinate(context, FakeLLMClient())
+    try:
+        llm = RealLLMClient() if args.llm == "gemini" else FakeLLMClient()
+        context = load_context(args.year)
+        met = ROOT / "data" / "processed" / "met" / f"katumani_{args.year}.met"
+        weather = [str(met)] if met.is_file() else []
+        record = coordinate(context, llm, simulator_mode=args.simulator, weather_files=weather)
+    except RuntimeError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    record.model_name = llm.model_name or "canned"
     folder = ROOT / "outputs" / "runs"
     folder.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%dT%H%M%S")
@@ -46,6 +56,7 @@ def main(argv=None) -> int:
 
 
 def print_demo(record: RunRecord, path) -> None:
+    print(f"LLM: {record.model_name or 'canned'}")
     source = record.context.forecast.source
     if source == "demo":
         print(f"Forecast: demo (no data/processed/forecasts/seas5_{record.context.year}.json)")
@@ -79,7 +90,9 @@ def print_demo(record: RunRecord, path) -> None:
     if record.simulation is None:
         print("  Not run.")
     else:
-        print(f"  Median {record.simulation.median:.0f} kg/ha across 25 members. {record.simulation.notes}")
+        kind = "stub" if record.simulation.notes.startswith("Stub") else "apsim"
+        print(f"  Simulator: {kind}")
+        print(f"  Median {record.simulation.median:.0f} kg/ha. {record.simulation.notes}")
     print()
     print("Decision")
     print(f"  {record.decision.action.capitalize()}. {record.decision.reason}")
