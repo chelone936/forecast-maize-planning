@@ -8,6 +8,7 @@ after the season.
 
 import json
 import logging
+from pathlib import Path
 
 import pandas as pd
 
@@ -345,4 +346,90 @@ def _combine(frames: list[pd.DataFrame]) -> pd.DataFrame:
         combined["date"] = pd.to_datetime(combined["date"])
         combined = combined.sort_values("date")
     return combined
+
+
+def _date_strings(values) -> pd.Series:
+    return pd.to_datetime(values).dt.strftime("%Y-%m-%d")
+
+
+def _october_february_overlap(start: pd.Timestamp, end: pd.Timestamp) -> list[dict]:
+    """The part of a gap that falls in 1 October through the end of February.
+
+    A long dry-season gap is listed only for the days that sit inside that window,
+    and only when those days themselves exceed the limit.
+    """
+    overlaps = []
+    for year in range(int(start.year) - 1, int(end.year) + 1):
+        window_start = pd.Timestamp(year, 10, 1)
+        window_end = pd.Timestamp(year + 1, 3, 1) - pd.Timedelta(days=1)
+        left = max(start, window_start)
+        right = min(end, window_end)
+        days = int((right - left).days)
+        if days > 0:
+            overlaps.append({"start": left.strftime("%Y-%m-%d"), "end": right.strftime("%Y-%m-%d"), "days": days})
+    return overlaps
+
+
+def measurement_problems(
+    frame: pd.DataFrame,
+    nan_columns: list[str],
+    range_columns: list[str] | None = None,
+    low: float = -1.0,
+    high: float = 1.0,
+    gap_days: int = 30,
+) -> dict:
+    """NDVI range, missing values, repeated dates, and long October–February gaps.
+
+    The table is not changed. NaN is reported on its own, not as a value outside the range.
+    """
+    if "date" not in frame.columns:
+        raise ValueError("Sentinel table needs a date column.")
+    dates = pd.to_datetime(frame["date"])
+    text = _date_strings(dates)
+    outside = []
+    for column in range_columns or []:
+        values = pd.to_numeric(frame[column], errors="coerce")
+        bad = values.notna() & ((values < low) | (values > high))
+        for date, value in zip(text[bad], values[bad]):
+            outside.append({"date": date, "column": column, "value": float(value)})
+    missing = []
+    for column in nan_columns:
+        values = pd.to_numeric(frame[column], errors="coerce")
+        for date in text[values.isna()]:
+            missing.append({"date": date, "column": column})
+    duplicated = sorted(set(text[text.duplicated(keep=False)]))
+    gaps = []
+    ordered = pd.Series(pd.to_datetime(text.dropna().unique())).sort_values()
+    for earlier, later in zip(ordered, ordered.iloc[1:]):
+        for overlap in _october_february_overlap(earlier, later):
+            if overlap["days"] > gap_days:
+                gaps.append(overlap)
+    present = text.dropna()
+    return {
+        "rows": int(len(frame)),
+        "first": None if present.empty else str(present.min()),
+        "last": None if present.empty else str(present.max()),
+        "outside_range": outside,
+        "nan_dates": missing,
+        "duplicate_dates": duplicated,
+        "long_gaps": gaps,
+    }
+
+
+def cloud_counts_by_year(folder) -> list[dict]:
+    """Kept and dropped Sentinel-2 images, one row per year sidecar."""
+    folder = ROOT / "data" / "raw" / "sentinel" if folder is None else folder
+    rows = []
+    for path in sorted(Path(folder).glob("s2_ndvi_*.json")):
+        year_text = path.stem.rsplit("_", 1)[-1]
+        if not year_text.isdigit():
+            continue
+        data = json.loads(path.read_text(encoding="utf-8"))
+        rows.append({
+            "year": int(year_text),
+            "images_seen": int(data["images_seen"]),
+            "images_kept": int(data["images_kept"]),
+            "images_dropped": int(data["images_dropped"]),
+        })
+    return rows
 

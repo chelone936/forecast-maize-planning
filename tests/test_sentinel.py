@@ -7,8 +7,10 @@ from agrisage_data.sentinel import (
     _year_bounds,
     as_sentinel_table,
     available_to_agents,
+    cloud_counts_by_year,
     cloud_image_counts,
     issue_date,
+    measurement_problems,
     pixel_is_clear,
     readme_text,
     table_from_properties,
@@ -75,6 +77,65 @@ def test_ndvi_table_and_readme_name_the_source():
     assert "2015-10-01" in text and "2015-12-31" in text
     assert "Dropped for cloud: 2" in text
     assert "NDVI = (B8 - B4) / (B8 + B4)" in text
+
+
+def test_measurement_problems_lists_range_nans_duplicates_and_long_gaps():
+    frame = pd.DataFrame({
+        "date": ["2019-10-01", "2019-10-01", "2019-11-15", "2019-12-05", "2019-12-20"],
+        "ndvi": [0.2, 1.4, None, -1.2, 0.5],
+    })
+    found = measurement_problems(frame, ["ndvi"], ["ndvi"])
+    assert found["outside_range"] == [
+        {"date": "2019-10-01", "column": "ndvi", "value": 1.4},
+        {"date": "2019-12-05", "column": "ndvi", "value": -1.2},
+    ]
+    assert found["nan_dates"] == [{"date": "2019-11-15", "column": "ndvi"}]
+    assert found["duplicate_dates"] == ["2019-10-01"]
+    assert found["long_gaps"] == [{"start": "2019-10-01", "end": "2019-11-15", "days": 45}]
+
+
+def test_a_short_october_gap_is_not_a_problem():
+    frame = pd.DataFrame({
+        "date": ["2019-10-01", "2019-10-20", "2019-11-10"],
+        "ndvi": [0.2, 0.3, 0.4],
+    })
+    found = measurement_problems(frame, ["ndvi"], ["ndvi"])
+    assert found["outside_range"] == []
+    assert found["nan_dates"] == []
+    assert found["duplicate_dates"] == []
+    assert found["long_gaps"] == []
+
+
+def test_a_long_gap_outside_october_to_february_is_not_listed():
+    frame = pd.DataFrame({
+        "date": ["2019-04-01", "2019-06-15"],
+        "ndvi": [0.2, 0.3],
+    })
+    assert measurement_problems(frame, ["ndvi"], ["ndvi"])["long_gaps"] == []
+
+
+def test_only_the_october_part_of_a_long_gap_is_counted():
+    frame = pd.DataFrame({
+        "date": ["2017-02-08", "2017-08-27", "2017-10-06"],
+        "ndvi": [0.2, 0.3, 0.4],
+    })
+    gaps = measurement_problems(frame, ["ndvi"], ["ndvi"])["long_gaps"]
+    assert gaps == []
+
+
+def test_cloud_counts_are_read_per_year(tmp_path):
+    (tmp_path / "s2_ndvi_2019.json").write_text(
+        '{"images_seen": 10, "images_kept": 7, "images_dropped": 3}\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "s2_ndvi_2018.json").write_text(
+        '{"images_seen": 4, "images_kept": 4, "images_dropped": 0}\n',
+        encoding="utf-8",
+    )
+    assert cloud_counts_by_year(tmp_path) == [
+        {"year": 2018, "images_seen": 4, "images_kept": 4, "images_dropped": 0},
+        {"year": 2019, "images_seen": 10, "images_kept": 7, "images_dropped": 3},
+    ]
 
 
 def test_sentinel_script_stops_without_a_project(capsys, monkeypatch):
