@@ -2,6 +2,8 @@
 
 import json
 import logging
+import re
+import time
 from pathlib import Path
 
 import numpy as np
@@ -21,10 +23,310 @@ VARIABLES = {
 }
 # 1 September through 31 December is 122 days.
 LEAD_HOURS = [str(h) for h in range(24, 122 * 24 + 1, 24)]
+DATASET = "seasonal-original-single-levels"
+# A finished file is kept once it is at least this large. A restart must not request it again.
+MIN_GRIB_BYTES = 1000
+EVALUATION_YEARS = list(range(2017, 2026)) + [2026]
 
 
 def grib_path(year: int, short: str) -> Path:
     return ROOT / "data" / "raw" / "seas5" / f"seas5_{year}_09_{short}.grib"
+
+
+def combined_grib_path(year: int, folder: Path | None = None) -> Path:
+    folder = folder or (ROOT / "data" / "raw" / "seas5")
+    return Path(folder) / f"seas5_{year}_09.grib"
+
+
+def requests_path(folder: Path | None = None) -> Path:
+    folder = folder or (ROOT / "data" / "raw" / "seas5")
+    return Path(folder) / "requests.json"
+
+
+def katumani_area(site: dict | None = None) -> list[float]:
+    """North, west, south, east. One degree across, centred on the site."""
+    site = load_site() if site is None else site
+    lat = float(site["lat"])
+    lon = float(site["lon"])
+    return [round(lat + 0.5, 2), round(lon - 0.5, 2), round(lat - 0.5, 2), round(lon + 0.5, 2)]
+
+
+def combined_request(year: int, system: str = "51", area: list[float] | None = None) -> dict:
+    """Rain, maximum temperature, minimum temperature, and radiation in one request."""
+    return {
+        "originating_centre": "ecmwf",
+        "system": system,
+        "variable": list(VARIABLES.values()),
+        "year": [str(year)],
+        "month": ["09"],
+        "day": ["01"],
+        "leadtime_hour": LEAD_HOURS,
+        "area": list(area or katumani_area()),
+        "data_format": "grib",
+    }
+
+
+def saved_grib(path: Path) -> bool:
+    return path.is_file() and path.stat().st_size >= MIN_GRIB_BYTES
+
+
+def metres_to_mm_per_day(accumulated_metres) -> np.ndarray:
+    """Seasonal total precipitation is metres since the forecast start. Daily rain is mm."""
+    return running_to_daily(accumulated_metres) * 1000.0
+
+
+def kelvin_to_celsius(kelvin) -> np.ndarray:
+    return np.asarray(kelvin, dtype="float64") - 273.15
+
+
+def joules_to_mj_per_day(accumulated_joules) -> np.ndarray:
+    """Radiation is joules per square metre since the forecast start. Daily radiation is MJ."""
+    return running_to_daily(accumulated_joules) / 1e6
+
+
+def issue_date_problem(times, year: int) -> str | None:
+    stamps = pd.to_datetime(list(times))
+    if len(stamps) == 0:
+        return "no issue date"
+    expected = pd.Timestamp(int(year), 9, 1)
+    bad = [stamp for stamp in stamps if pd.Timestamp(stamp).normalize() != expected]
+    if bad:
+        found = pd.Timestamp(bad[0]).date()
+        return f"issue date {found} is not {expected.date()}"
+    return None
+
+
+def coverage_and_units(frame: pd.DataFrame, year: int, members: int = 25) -> list[str]:
+    """October–December days, member count, and the converted units."""
+    problems = []
+    dates = pd.to_datetime(frame["date"])
+    expected = pd.date_range(f"{int(year)}-10-01", f"{int(year)}-12-31", freq="D")
+    present = set(dates.dt.normalize())
+    missing = [day for day in expected if day not in present]
+    if missing:
+        problems.append(f"missing {len(missing)} October-December days, first {missing[0].date()}")
+    found = int(frame["member"].nunique())
+    if found < members:
+        problems.append(f"{found} members, expected {members}")
+    rain = pd.to_numeric(frame["rain"], errors="coerce")
+    if rain.notna().any() and float(rain.max()) > 0 and float(rain.max()) < 1:
+        problems.append(f"rain max {float(rain.max())} looks like metres, not mm/day")
+    if rain.notna().any() and float(rain.max()) > 400:
+        problems.append(f"rain max {float(rain.max())} is too large for mm/day")
+    if "maxt" in frame.columns:
+        maxt = pd.to_numeric(frame["maxt"], errors="coerce")
+        if maxt.notna().any() and float(maxt.median()) > 100:
+            problems.append("temperature looks like kelvin, not celsius")
+    if "radn" in frame.columns:
+        radn = pd.to_numeric(frame["radn"], errors="coerce")
+        if radn.notna().any() and float(radn.median()) > 80:
+            problems.append("radiation looks like joules, not MJ/m2/day")
+    return problems
+
+
+def public_error(exc: BaseException) -> str:
+    text = re.sub(r"(key|token|api_key)=[^&\s]+", r"\1=REDACTED", str(exc), flags=re.IGNORECASE)
+    return text[:500]
+
+
+def load_request_state(path: Path) -> dict:
+    if not path.exists():
+        return {"requests": []}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def save_request_state(path: Path, state: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".json.tmp")
+    temporary.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+    temporary.replace(path)
+
+
+def _latest_request(state: dict, year: int) -> dict | None:
+    rows = [row for row in state["requests"] if int(row["year"]) == int(year)]
+    return rows[-1] if rows else None
+
+
+def _mark_downloaded(state: dict, year: int, target: Path) -> None:
+    row = _latest_request(state, year)
+    if row is None:
+        state["requests"].append({
+            "year": int(year),
+            "request_id": "",
+            "system": "",
+            "status": "downloaded",
+            "target": target.name,
+            "error": "",
+            "check": [],
+        })
+        return
+    row["status"] = "downloaded"
+    row["target"] = target.name
+
+
+def sync_year(client, state: dict, year: int, folder: Path, area: list[float]) -> str:
+    """Download a finished request, or submit the year if it has no open request.
+
+    A file that is already on disk is not requested again.
+    """
+    folder = Path(folder)
+    target = combined_grib_path(year, folder)
+    if saved_grib(target):
+        _mark_downloaded(state, year, target)
+        return "downloaded"
+    last = _latest_request(state, year)
+    if last and last.get("request_id") and last["status"] not in {"failed", "rejected"}:
+        remote = client.get_remote(last["request_id"])
+        status = str(remote.status)
+        last["status"] = status
+        if status == "successful":
+            part = target.with_name(target.name + ".part")
+            remote.download(str(part))
+            if not saved_grib(part):
+                last["status"] = "failed"
+                last["error"] = f"download for {year} was smaller than {MIN_GRIB_BYTES} bytes"
+                return "failed"
+            part.replace(target)
+            last["status"] = "downloaded"
+            return "downloaded"
+        if status in {"failed", "rejected"}:
+            last["error"] = status
+        else:
+            return status
+    if last and last["status"] in {"failed", "rejected"} and last.get("system") == "5":
+        return "failed"
+    system = "5" if last and last.get("system") == "51" and last["status"] in {"failed", "rejected"} else "51"
+    remote = client.submit(DATASET, combined_request(year, system, area))
+    state["requests"].append({
+        "year": int(year),
+        "request_id": remote.request_id,
+        "system": system,
+        "status": "submitted",
+        "target": target.name,
+        "error": "",
+        "check": [],
+    })
+    return "submitted"
+
+
+def tally(state: dict, years: list[int]) -> dict[int, str]:
+    """Latest status of each year. A year with no row is missing."""
+    found = {}
+    for year in years:
+        row = _latest_request(state, int(year))
+        found[int(year)] = "missing" if row is None else str(row["status"])
+    return found
+
+
+def run_queue(client, years: list[int], folder: Path, area: list[float] | None = None, pause: float = 120, once: bool = False, checker=None) -> dict:
+    """Submit missing years, then collect finished files. Safe to run again."""
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    area = list(area or katumani_area())
+    path = requests_path(folder)
+    while True:
+        state = load_request_state(path)
+        counts = {"submitted": 0, "downloaded": 0, "failed": 0, "waiting": 0}
+        for year in years:
+            try:
+                status = sync_year(client, state, int(year), folder, area)
+            except Exception as exc:
+                message = public_error(exc)
+                row = _latest_request(state, year)
+                if row and row.get("request_id"):
+                    # Keep the id. A dropped connection must not forget a finished job.
+                    row["error"] = message
+                    status = "failed" if row["status"] in {"failed", "rejected"} else "waiting"
+                elif row and row.get("system") == "5" and row["status"] == "failed":
+                    status = "failed"
+                else:
+                    system = "5" if row and row.get("system") == "51" else "51"
+                    state["requests"].append({
+                        "year": int(year),
+                        "request_id": "",
+                        "system": system,
+                        "status": "failed",
+                        "target": combined_grib_path(year, folder).name,
+                        "error": message,
+                        "check": [],
+                    })
+                    status = "failed"
+                log.warning("SEAS5 %s failed: %s", year, message)
+            if status == "downloaded" and checker is not None:
+                row = _latest_request(state, year)
+                if row is not None and not row.get("checked"):
+                    try:
+                        row["check"] = list(checker(int(year)))
+                    except Exception as exc:
+                        row["check"] = [public_error(exc)]
+                    row["checked"] = True
+            save_request_state(path, state)
+            if status == "downloaded":
+                counts["downloaded"] += 1
+            elif status == "failed":
+                counts["failed"] += 1
+            elif status == "submitted":
+                counts["submitted"] += 1
+                counts["waiting"] += 1
+            else:
+                counts["waiting"] += 1
+        counts["by_year"] = {str(year): status for year, status in tally(state, years).items()}
+        log.info(
+            "SEAS5 downloaded %s, waiting %s, failed %s",
+            counts["downloaded"],
+            counts["waiting"],
+            counts["failed"],
+        )
+        if once or counts["waiting"] == 0:
+            return counts
+        time.sleep(pause)
+
+
+def check_downloaded_year(year: int) -> list[str]:
+    """Issue date, members, October–December days, and converted units for one saved file."""
+    import xarray as xr
+
+    path = combined_grib_path(year)
+    problems = []
+    try:
+        ds = xr.open_dataset(
+            path,
+            engine="cfgrib",
+            backend_kwargs={"indexpath": "", "filter_by_keys": {"shortName": "tp"}},
+        )
+    except Exception as exc:
+        return [public_error(exc)]
+    try:
+        times = ds["time"].values if "time" in ds.coords or "time" in ds else []
+        issue = issue_date_problem(times, year)
+        if issue:
+            problems.append(issue)
+        try:
+            member_name = _member_coord(ds)
+        except RuntimeError as exc:
+            problems.append(public_error(exc))
+        else:
+            count = int(np.size(np.asarray(ds[member_name].values)))
+            if count < 25:
+                problems.append(f"grib has {count} members, expected at least 25")
+    finally:
+        ds.close()
+    try:
+        daily = to_daily(year)
+    except Exception as exc:
+        problems.append(public_error(exc))
+        return problems
+    problems.extend(coverage_and_units(daily, year))
+    return problems
+
+
+def cds_client():
+    """The datastores client. quiet=True so the key is not written to the log."""
+    require_cds_key()
+    import cdsapi
+
+    legacy = cdsapi.Client(quiet=True, progress=False, wait_until_complete=False, debug=False)
+    return legacy.client
 
 
 def system_table_path() -> Path:
@@ -204,8 +506,12 @@ def to_daily(year: int, lat=None, lon=None) -> pd.DataFrame:
     lon = site["lon"] if lon is None else lon
     pieces = {}
     for short in VARIABLES:
-        path = grib_path(year, short)
-        ds = xr.open_dataset(path, engine="cfgrib", backend_kwargs={"indexpath": ""})
+        combined = combined_grib_path(year)
+        path = combined if saved_grib(combined) else grib_path(year, short)
+        backend = {"indexpath": ""}
+        if path == combined:
+            backend["filter_by_keys"] = {"shortName": short}
+        ds = xr.open_dataset(path, engine="cfgrib", backend_kwargs=backend)
         try:
             log.info(
                 "%s dims=%s coords=%s vars=%s",
@@ -233,14 +539,12 @@ def to_daily(year: int, lat=None, lon=None) -> pd.DataFrame:
                 raise RuntimeError(f"{short} values have shape {values.shape}, expected (member, step)")
             if values.shape[0] != len(keep):
                 values = values.T
-            if short in {"tp", "ssrd"}:
-                daily = np.vstack([running_to_daily(row) for row in values])
-                if short == "tp":
-                    daily = daily * 1000.0  # m -> mm
-                else:
-                    daily = daily / 1e6  # J/m^2 -> MJ/m^2
+            if short == "tp":
+                daily = np.vstack([metres_to_mm_per_day(row) for row in values])
+            elif short == "ssrd":
+                daily = np.vstack([joules_to_mj_per_day(row) for row in values])
             else:
-                daily = values - 273.15
+                daily = kelvin_to_celsius(values)
             frame = pd.DataFrame(daily.T, columns=pd.Index(keep, name="member"))
             # valid_time may still depend on step only (same for every member).
             step_dates = pd.to_datetime(np.asarray(dates))
