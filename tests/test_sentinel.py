@@ -11,6 +11,7 @@ from agrisage_data.sentinel import (
     issue_date,
     pixel_is_clear,
     readme_text,
+    table_from_properties,
 )
 from scripts.get_sentinel import main as sentinel_main
 
@@ -39,6 +40,19 @@ def test_cloud_mask_keeps_clear_pixels_and_counts_dropped_images():
     assert counts == {"images_seen": 4, "images_kept": 2, "images_dropped": 2}
 
 
+def test_missing_ndvi_stays_on_its_own_date():
+    table = table_from_properties(
+        [
+            {"date": "2019-01-01", "ndvi": None, "cloud_free_fraction": 0.0},
+            {"date": "2019-01-06", "ndvi": 0.4, "cloud_free_fraction": 0.8},
+        ],
+        S2_COLUMNS,
+    )
+    assert list(table["date"]) == ["2019-01-01", "2019-01-06"]
+    assert pd.isna(table.loc[0, "ndvi"])
+    assert table.loc[1, "ndvi"] == 0.4
+
+
 def test_ndvi_table_and_readme_name_the_source():
     frame = pd.DataFrame({
         "date": ["2015-10-02", "2015-10-01"],
@@ -63,6 +77,7 @@ def test_ndvi_table_and_readme_name_the_source():
     assert "NDVI = (B8 - B4) / (B8 + B4)" in text
 
 
-def test_sentinel_script_stops_without_a_project(capsys):
+def test_sentinel_script_stops_without_a_project(capsys, monkeypatch):
+    monkeypatch.setattr("agrisage_data.sentinel.load_local", lambda: {})
     assert sentinel_main(["--start", "2015-10-01", "--end", "2015-12-31"]) == 1
     assert "config/local.yaml" in capsys.readouterr().out

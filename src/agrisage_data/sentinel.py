@@ -177,9 +177,17 @@ def _cached(path, year: int, start: str, end: str) -> pd.DataFrame | None:
     return inside
 
 
+def table_from_properties(rows: list[dict], fields: list[str]) -> pd.DataFrame:
+    """One row per image. A missing value stays on its own date."""
+    return pd.DataFrame([{name: row.get(name) for name in fields} for row in rows], columns=fields)
+
+
 def _properties(collection, fields: list[str]) -> pd.DataFrame:
-    rows = {name: collection.aggregate_array(name).getInfo() for name in fields}
-    return pd.DataFrame(rows)
+    import ee
+
+    # aggregate_array drops nulls, so a missing NDVI used to shift the dates.
+    payload = collection.toList(10000).map(lambda img: ee.Image(img).toDictionary(fields)).getInfo()
+    return table_from_properties(payload, fields)
 
 
 def _add_counts(total: dict, piece: dict) -> None:
