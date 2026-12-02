@@ -49,7 +49,14 @@ def main() -> int:
     _dismiss_previous(client)
     area = katumani_area()
     logging.info("SEAS5 area N,W,S,E = %s", area)
-    counts = run_queue(client, EVALUATION_YEARS, folder, area=area, checker=check_downloaded_year)
+    counts = run_queue(
+        client,
+        EVALUATION_YEARS,
+        folder,
+        area=area,
+        checker=check_downloaded_year,
+        one_at_a_time=True,
+    )
     logging.info("SEAS5 finished: %s", counts["by_year"])
     return 0 if counts["failed"] == 0 else 1
 

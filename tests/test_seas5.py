@@ -132,6 +132,9 @@ class _Remote:
     def download(self, target):
         Path(target).write_bytes(b"g" * 2000)
 
+    def error_message(self):
+        return self._store[self.request_id].get("error", "")
+
 
 class _Client:
     def __init__(self):
@@ -178,6 +181,21 @@ def test_a_failed_system_51_request_is_sent_once_as_system_5(tmp_path):
     again = run_queue(client, [2019], tmp_path, area=area, once=True)
     assert again["by_year"]["2019"] == "accepted"
     assert len(client.submitted) == 2
+
+
+def test_a_full_queue_is_retried_as_system_51_one_year_at_a_time(tmp_path):
+    client = _Client()
+    area = [-1.08, 36.74, -2.08, 37.74]
+    first = run_queue(client, [2017, 2018], tmp_path, area=area, once=True, one_at_a_time=True)
+    assert first["submitted"] == 1
+    client.store[client.submitted[0]]["status"] = "rejected"
+    client.store[client.submitted[0]]["error"] = (
+        "Maximum number queued requests for this dataset has been reached"
+    )
+    second = run_queue(client, [2017, 2018], tmp_path, area=area, once=True, one_at_a_time=True)
+    assert len(client.submitted) == 2
+    assert client.submitted[1].split("-")[1] == "51"
+    assert second["by_year"]["2018"] == "missing"
 
 
 def test_summary_labels_the_forecast_seas5(tmp_path, monkeypatch):

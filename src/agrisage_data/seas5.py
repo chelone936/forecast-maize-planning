@@ -164,7 +164,23 @@ def _mark_downloaded(state: dict, year: int, target: Path) -> None:
     row["target"] = target.name
 
 
-def sync_year(client, state: dict, year: int, folder: Path, area: list[float]) -> str:
+def _queue_limited(text: str) -> bool:
+    low = (text or "").lower()
+    return "queued request" in low or "sequentially" in low or "maximum number" in low
+
+
+def _job_error(remote) -> str:
+    message = getattr(remote, "error_message", None)
+    if callable(message):
+        return str(message() or "")
+    try:
+        remote._make_results(wait=False)
+    except Exception as exc:
+        return public_error(exc)
+    return ""
+
+
+def sync_year(client, state: dict, year: int, folder: Path, area: list[float], submit: bool = True) -> str:
     """Download a finished request, or submit the year if it has no open request.
 
     A file that is already on disk is not requested again.
@@ -190,12 +206,21 @@ def sync_year(client, state: dict, year: int, folder: Path, area: list[float]) -
             last["status"] = "downloaded"
             return "downloaded"
         if status in {"failed", "rejected"}:
-            last["error"] = status
+            last["error"] = _job_error(remote) or status
         else:
             return status
-    if last and last["status"] in {"failed", "rejected"} and last.get("system") == "5":
+    if last and last["status"] in {"failed", "rejected"} and last.get("request_id") and last.get("error") in {"", "failed", "rejected"}:
+        last["error"] = _job_error(client.get_remote(last["request_id"])) or last["status"]
+    if last and last["status"] in {"failed", "rejected"} and not _queue_limited(last.get("error", "")) and last.get("system") == "5":
         return "failed"
-    system = "5" if last and last.get("system") == "51" and last["status"] in {"failed", "rejected"} else "51"
+    if not submit:
+        return "failed" if last and last["status"] in {"failed", "rejected"} else (last["status"] if last else "missing")
+    if last and _queue_limited(last.get("error", "")):
+        system = "51"
+    elif last and last.get("system") == "51" and last["status"] in {"failed", "rejected"}:
+        system = "5"
+    else:
+        system = "51"
     remote = client.submit(DATASET, combined_request(year, system, area))
     state["requests"].append({
         "year": int(year),
@@ -218,7 +243,11 @@ def tally(state: dict, years: list[int]) -> dict[int, str]:
     return found
 
 
-def run_queue(client, years: list[int], folder: Path, area: list[float] | None = None, pause: float = 120, once: bool = False, checker=None) -> dict:
+def _in_progress(row: dict | None) -> bool:
+    return bool(row and row.get("request_id") and row.get("status") not in {"failed", "rejected", "downloaded"})
+
+
+def run_queue(client, years: list[int], folder: Path, area: list[float] | None = None, pause: float = 120, once: bool = False, checker=None, one_at_a_time: bool = False) -> dict:
     """Submit missing years, then collect finished files. Safe to run again."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
@@ -227,9 +256,13 @@ def run_queue(client, years: list[int], folder: Path, area: list[float] | None =
     while True:
         state = load_request_state(path)
         counts = {"submitted": 0, "downloaded": 0, "failed": 0, "waiting": 0}
+        busy = any(_in_progress(_latest_request(state, int(year))) for year in years)
+        submitted_now = 0
         for year in years:
+            row = _latest_request(state, int(year))
+            may_submit = not one_at_a_time or (not busy and submitted_now == 0)
             try:
-                status = sync_year(client, state, int(year), folder, area)
+                status = sync_year(client, state, int(year), folder, area, submit=may_submit or _in_progress(row))
             except Exception as exc:
                 message = public_error(exc)
                 row = _latest_request(state, year)
@@ -261,12 +294,17 @@ def run_queue(client, years: list[int], folder: Path, area: list[float] | None =
                         row["check"] = [public_error(exc)]
                     row["checked"] = True
             save_request_state(path, state)
+            if status == "submitted":
+                submitted_now += 1
+                busy = True
             if status == "downloaded":
                 counts["downloaded"] += 1
-            elif status == "failed":
+            elif status in {"failed", "rejected"}:
                 counts["failed"] += 1
             elif status == "submitted":
                 counts["submitted"] += 1
+                counts["waiting"] += 1
+            elif status == "missing":
                 counts["waiting"] += 1
             else:
                 counts["waiting"] += 1
