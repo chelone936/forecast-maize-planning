@@ -15,7 +15,6 @@ STEPS = [
     ("CHIRPS", [PY, "scripts/check_chirps.py", "--start", "1986", "--end", "1988"], "chirps_vs_station.md"),
     ("Soil", [PY, "scripts/check_soil.py", "--start", "2001", "--end", "2024"], "soil.md"),
     ("SEAS5", [PY, "scripts/check_seas5.py", "--start", "2001", "--end", "2024"], "seas5.md"),
-    ("Trials", [PY, "scripts/look_at_trials.py", "--start", "2009", "--end", "2017"], "trials_overview.md"),
 ]
 
 

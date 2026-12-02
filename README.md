@@ -2,7 +2,7 @@
 
 LLM agents plan one maize season at **Katumani** (eastern Kenya), the short rains of October–December, using only a seasonal forecast issued on **1 September**. The coordinator calls climate, planner, rule check, expert, then a simulator. Agents do not call each other, and they never see the real October–December weather. That weather is for scoring after the plan is locked.
 
-The loop runs end to end on canned replies. No model provider is connected. If `data/processed/forecasts/seas5_<year>.json` is missing, the run uses a labelled demo forecast (`source=demo`). The simulator is still a stub: its yields are a fixed function of plant density, not an APSIM run.
+The loop runs end to end on canned replies unless `--llm gemini` is set. If `data/processed/forecasts/seas5_<year>.json` is missing, the run uses a labelled demo forecast (`source=demo`). The simulator calls APSIM unless `--simulator stub` is set. The choices for the evaluation are in `docs/decisions.md`.
 
 Rain comes from CHIRPS. Sunlight and temperature come from NASA POWER. Seasonal forecasts come from ECMWF SEAS5. A correction or a climatology for year Y never uses year Y (leave-one-out).
 
@@ -24,11 +24,17 @@ pip install -e .
 
 From the project folder, with the virtual environment active.
 
-Plan one season. Replies are canned. The saved run is `outputs/runs/<year>_<time>.json`, and the forecast source is in that file.
+Plan one season. The default replies are canned, and the default simulator is APSIM. The saved run is `outputs/runs/<year>_<time>.json`. It records the forecast source, the model name, and whether the yields came from the stub or from Models.exe.
 
 ```powershell
-python scripts/run_season.py --year 2015
+python scripts/run_season.py --year 2015 --simulator stub
+python scripts/run_season.py --year 2017 --llm gemini
+python scripts/get_seas5.py
 ```
+
+`--llm gemini` reads `GEMINI_API_KEY` and asks Gemini which flash model that key can use. It does not call the API if the variable is missing. `--simulator stub` is the explicit test flag. Without it, the run stops if `config/local.yaml` has no `apsim_bin`, or if that path is not `Models.exe`. The season weather file it looks for is `data/processed/met/katumani_<year>.met`.
+
+`python scripts/get_seas5.py` requests rain, maximum temperature, minimum temperature, and radiation together, one year at a time, for a 1° box around Katumani. 2017–2025 are first and 2026 is last. Request ids and status are written to `data/raw/seas5/requests.json`. Run it again to collect a finished file and submit only what is still missing.
 
 Data checks take `--start` and `--end` (years). Try a short span before a long one.
 
@@ -44,7 +50,6 @@ python scripts/make_met.py --from-disk --year 2001
 python scripts/check_soil.py --start 2001 --end 2024
 python scripts/check_seas5.py --start 2015 --end 2015
 python scripts/check_seas5.py --start 2001 --end 2024
-python scripts/look_at_trials.py --start 2009 --end 2017
 python scripts/run_all_checks.py --start 1986 --end 2024
 pytest
 ```
@@ -70,13 +75,15 @@ Outputs:
 - **CHIRPS** — daily satellite-gauge rainfall on the nearest 0.05° cell. This is the rain in the APSIM weather file.
 - **APSIM soil profile** — the nine Katumani layers in the file named by `apsimx` in `config/site.yaml` (`data/raw/apsim/Maize.apsimx`).
 - **SoilGrids** — an independent soil map, saved once and reused.
-- **SEAS5** — the 1 September seasonal forecast. Not downloaded until a Copernicus key exists.
-- **Field trials** — spreadsheets you place in `data/raw/trials`. The folder is empty until then.
+- **SEAS5** — the 1 September seasonal forecast. Each year uses the first 25 members. The download is one file per year.
+- **Sentinel-2 and Sentinel-1** — downloaded for 2017 through 2 December 2026. Scenes with cloud cover above 80% are dropped. That cut stays for now.
 
 ## Known limits
 
 - The POWER cell is at **1328 m**, not the 1600 m in `config/site.yaml`. Over 1986–1988, POWER maximum temperature averaged **3.2 °C** warmer than the gauge and minimum temperature **2.1 °C** warmer. Both are more than 1 °C. See `config/findings.md`.
 - POWER rainfall is not used. In the dry 1987 long rains it was 292 mm against 119 mm at the gauge.
 - CHIRPS seasonal totals for 1986–1988 are +14% to +88% against the gauge in 1986–87 and −12% to −16% in 1988. CHIRPS has fewer rain days than the gauge in every season. Rain still comes from CHIRPS. The nearest official cell is latitude −1.575, longitude 37.225.
-- SEAS5 needs `C:\Users\<you>\.cdsapirc` and an accepted licence for `seasonal-original-single-levels`. Without that file the forecast step stops and says so.
-- Field-trial workbooks are not in `data/raw/trials` yet, so there is nothing to compare with APSIM.
+- Evaluation seasons are the short rains of 2017–2025. 2026 is downloaded and is not scored until its short rains end.
+- A plan is judged by APSIM yield under the observed weather (CHIRPS rain, POWER temperature with the monthly offsets). Field trials are not used for now. The p10 yield for rejecting a plan is not set until real APSIM runs exist.
+- SEAS5 needs `C:\Users\<you>\.cdsapirc` and an accepted licence for `seasonal-original-single-levels`. Without that file the forecast step stops and says so. The Copernicus queue accepts one request at a time for this dataset.
+- Gemini needs `GEMINI_API_KEY` in the environment. The key is not stored in this repo.

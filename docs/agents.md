@@ -1,6 +1,8 @@
 # Planning agents
 
-The agents plan one Katumani short-rains season. They see the 1 September forecast and satellite dates from before that day. They do not see the real October–December weather. That weather is only for `scripts/score_run.py`, after the plan is locked.
+The agents plan one Katumani short-rains season. Evaluation years are 2017–2025 (`docs/decisions.md`). They see the 1 September forecast and satellite dates from before that day. They do not see the real October–December weather. That weather is only for `scripts/score_run.py`, after the plan is locked.
+
+`python scripts/run_season.py --year 2017` uses canned replies and APSIM. `--llm gemini` calls Gemini with `GEMINI_API_KEY` and records the flash model the key can use. `--simulator stub` is the only way to skip APSIM. Qwen and Claude are not connected.
 
 The coordinator is the only place that calls the next step. Agents do not call each other. Instructions for the three model agents are in `src/agrisage_agents/prompts/`.
 
@@ -22,13 +24,15 @@ An agronomist for dry, mid-altitude eastern Kenya. The rule check has already be
 
 ## Simulator (tool)
 
-Runs the locked candidate plan in APSIM across the 25 bias-corrected SEAS5 member weather files (real weather to 31 August, forecast from 1 September). It returns the yield distribution: median, p10 (a bad year), and p90. This is still a stub. The current numbers are a fixed function of density, not a crop run. The real call will use apsimNGpy, the file named by `apsimx` in `config/site.yaml` (`data/raw/apsim/Maize.apsimx`), and the 25 member files.
+Writes the locked plan into a copy of the Katumani simulation in `data/raw/apsim/Maize.apsimx`: variety, sowing date, density, nitrogen, and the season `.met` file. It runs `Models.exe` from `apsim_bin` in `config/local.yaml` and reads `GrainWt` from the output database. `GrainWt` is grams per square metre, so the reported yield is that value times 10, in kg/ha. If `apsim_bin` is missing, the run stops and names that setting.
+
+`--simulator stub` keeps the old fixed numbers, which are a function of density and are not yields. The run output says which one was used. The p10 yield for rejecting a plan is not set until real APSIM runs exist.
 
 ## Coordinator (code)
 
-Calls the steps in order: climate, planner, rule check, expert, simulator. It sends violations or concerns back to the planner. It locks the plan when the rules pass, the expert approves, and the simulated p10 yield is not unacceptably low (that threshold is still TODO). Otherwise it revises, for at most 3 rounds, then locks the best plan that passed the rules and records why. Every message is saved in the RunRecord.
+Calls the steps in order: climate, planner, rule check, expert, simulator. It sends violations or concerns back to the planner. It locks the plan when the rules pass and the expert approves. The p10 yield is not used to reject a plan until real APSIM runs exist and a threshold is set. Otherwise it revises, for at most 3 rounds, then locks the best plan that passed the rules and records why. Every prompt and raw reply is saved in the RunRecord, with the model name.
 
-Run `python scripts/run_season.py --year 2015`. Replies are canned. The expert first rejects a density that is high for a season that is not clearly wet, and the planner revises to 3.5 plants/m². `expert_approved=False` rejects every review so the coordinator stops after 3 rounds.
+`python scripts/run_season.py --year 2015 --simulator stub` uses canned replies. The expert first rejects a density that is high for a season that is not clearly wet, and the planner revises to 3.5 plants/m². `expert_approved=False` rejects every review so the coordinator stops after 3 rounds.
 
 ## Flow
 
@@ -39,7 +43,7 @@ flowchart TD
     planner[Planner]
     rules[Rule check]
     expert[Expert]
-    sim[Simulator stub]
+    sim[Simulator]
     coord --> climate
     climate --> coord
     coord --> planner
