@@ -37,12 +37,19 @@ python scripts/get_seas5.py
 
 ```powershell
 python scripts/build_forecast_summaries.py
+python scripts/check_forecast_inputs.py
 python scripts/build_reference_scores.py
-python scripts/run_season.py --year 2017 --llm gemini
-python scripts/score_run.py --run outputs/runs/2017_<timestamp>.json
-python scripts/run_evaluation_batch.py --repeats 1 --models gemini,qwen
+python scripts/check_reference_scores.py
+python scripts/run_season.py --year 2017 --llm gemini --repeat 1 --out outputs/runs/2017_gemini_r1.json
+python scripts/score_run.py --run outputs/runs/2017_gemini_r1.json --out outputs/scores/2017_gemini_r1.json
+python -u scripts/run_evaluation_batch.py --repeats 3 --models gemini,qwen
+python scripts/audit_runs.py
 python scripts/build_results.py
+python scripts/check_results_doc.py
+python scripts/build_meeting_brief.py
 ```
+
+Keep one CDS downloader: `python -u scripts/get_seas5.py` (log `outputs/logs/get_seas5.log`). Do not score 2026.
 
 `--llm gemini` needs `GEMINI_API_KEY`. `--llm qwen` needs a Qwen model in `ollama list` (JSON format). `--simulator stub` skips APSIM. Real APSIM uses `config/local.yaml` `apsim_bin` and scores with observed `data/processed/met/katumani_<year>.met` via `score_run.py` only (not during planning).
 

@@ -134,34 +134,38 @@ def main(argv=None) -> int:
 
     for year, model, repeat in jobs:
         key = f"{year} {model} r{repeat}"
-        if score_valid(score_path(year, model, repeat), year):
-            append_log(f"SKIP {key} valid score")
-            continue
-        if model == "gemini" and time.time() < gemini_paused_until:
-            deferred.append((year, model, repeat))
-            continue
-        ok = False
-        reason = ""
-        for attempt in range(2):
-            try:
-                ok, reason = run_job(year, model, repeat, args.timeout)
-            except subprocess.TimeoutExpired:
-                ok, reason = False, "timeout"
-            if ok:
-                break
-            if reason == "gemini_quota":
-                delay = parse_retry_seconds(reason) or GEMINI_PAUSE_DEFAULT
-                gemini_paused_until = time.time() + delay
-                deferred.append((year, model, repeat))
-                append_log(f"PAUSE gemini {delay}s after {key}")
-                break
-            if attempt == 0:
-                append_log(f"RETRY {key}: {reason}")
+        try:
+            if score_valid(score_path(year, model, repeat), year):
+                append_log(f"SKIP {key} valid score")
                 continue
-            failures.append(f"{key}: {reason}")
-            append_log(f"FAIL {key}: {reason}")
-        if ok:
-            append_log(f"OK {key} at {datetime.now().isoformat(timespec='seconds')} ({reason})")
+            if model == "gemini" and time.time() < gemini_paused_until:
+                deferred.append((year, model, repeat))
+                continue
+            ok = False
+            reason = ""
+            for attempt in range(2):
+                try:
+                    ok, reason = run_job(year, model, repeat, args.timeout)
+                except subprocess.TimeoutExpired:
+                    ok, reason = False, "timeout"
+                if ok:
+                    break
+                if reason == "gemini_quota":
+                    delay = parse_retry_seconds(reason) or GEMINI_PAUSE_DEFAULT
+                    gemini_paused_until = time.time() + delay
+                    deferred.append((year, model, repeat))
+                    append_log(f"PAUSE gemini {delay}s after {key}")
+                    break
+                if attempt == 0:
+                    append_log(f"RETRY {key}: {reason}")
+                    continue
+                failures.append(f"{key}: {reason}")
+                append_log(f"FAIL {key}: {reason}")
+            if ok:
+                append_log(f"OK {key} at {datetime.now().isoformat(timespec='seconds')} ({reason})")
+        except Exception as exc:
+            failures.append(f"{key}: {exc}")
+            append_log(f"FAIL {key}: {exc}")
 
     while deferred:
         if time.time() < gemini_paused_until:

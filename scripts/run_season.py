@@ -23,9 +23,13 @@ def _make_llm(name: str, repeat: int):
     if name == "gemini":
         return RealLLMClient(seed=seed)
     if name == "qwen":
+        import shutil
         import subprocess
 
-        listed = subprocess.run(["ollama", "list"], capture_output=True, text=True, check=False)
+        ollama = shutil.which("ollama")
+        if not ollama:
+            raise RuntimeError("Ollama was not found on PATH. Install Ollama and pull a Qwen model for --llm qwen.")
+        listed = subprocess.run([ollama, "list"], capture_output=True, text=True, check=False)
         model = pick_qwen_model(listed.stdout or "")
         return OllamaLLMClient(model, seed=seed)
     if name == "claude":

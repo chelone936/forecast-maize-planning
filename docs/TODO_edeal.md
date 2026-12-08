@@ -18,5 +18,9 @@
 
 ## 3. Not done
 
-- Claude provider and Claude evaluation runs — add key, implement provider, run phase 8 for Claude.
-- SEAS5 years still missing on disk — keep `.\.venv\Scripts\python.exe -u scripts\get_seas5.py` running until `data/processed/forecasts/seas5_<year>_daily.csv` exists for each target year.
+- **SEAS5 2025–2026 daily** — Keep one process: `.\.venv\Scripts\python.exe -u scripts\get_seas5.py` until daily CSV exists; then `.\.venv\Scripts\python.exe scripts\build_forecast_summaries.py` and `.\.venv\Scripts\python.exe scripts\check_forecast_inputs.py`.
+- **Reference year 2025** — After 2025 forecast passes checks: `.\.venv\Scripts\python.exe scripts\build_reference_scores.py --year 2025` then `scripts\check_reference_scores.py`.
+- **Qwen / Ollama** — Install Ollama, `ollama pull qwen2.5:3b`, re-run `scripts\run_season.py --year 2017 --llm qwen --repeat 1 --out outputs\runs\2017_qwen_r1.json` and finish Qwen batch repeats.
+- **Evaluation batch completion** — `.\.venv\Scripts\python.exe -u scripts\run_evaluation_batch.py --repeats 3 --models gemini,qwen` (resumable; log `outputs/runs/evaluation_batch.log`).
+- **Audit and results** — `scripts\audit_runs.py`, `scripts\build_results.py`, `scripts\check_results_doc.py`, `scripts\build_meeting_brief.py`.
+- **Claude** — Implement provider + key; add to batch with `--models gemini,qwen,claude`.
