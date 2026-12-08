@@ -1,5 +1,7 @@
 """Point extraction from a tiny CHIRPS-like file, so the big download is not required."""
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -23,6 +25,17 @@ def test_extract_nearest_cell(tmp_path):
     ds.to_netcdf(path)
     rain = extract_point(path, lat=-1.58, lon=37.24)
     assert list(rain.round(3)) == [5.0, 8.0]
+
+
+def test_chirps_2026_has_every_day_through_march():
+    path = Path(__file__).resolve().parents[1] / "data" / "raw" / "chirps" / "gee" / "chirps_2026.csv"
+    if not path.exists():
+        pytest.skip("CHIRPS 2026 has not been downloaded")
+    df = pd.read_csv(path, parse_dates=["date"])
+    dates = pd.to_datetime(df["date"]).sort_values()
+    assert dates.max() >= pd.Timestamp("2026-03-31")
+    assert list(dates) == list(pd.date_range(dates.min(), dates.max(), freq="D"))
+    assert df["rain"].isna().sum() == 0
 
 
 def test_partial_chirps_year_is_not_treated_as_done(tmp_path):

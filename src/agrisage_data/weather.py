@@ -9,24 +9,39 @@ from agrisage_data.site import ROOT
 from agrisage_data.station import read_met
 
 VARIABLES = ("radn", "maxt", "mint")
-POWER_FILES = (
-    ROOT / "data" / "raw" / "power" / "katumani_power_19860101_19881231.csv",
-    ROOT / "data" / "raw" / "power" / "katumani_power_20010101_20241231.csv",
-)
+
+
+def _power_files():
+    folder = ROOT / "data" / "raw" / "power"
+    return tuple(sorted(folder.glob("katumani_power_*.csv"))) if folder.is_dir() else ()
 # Offsets are fit on these years only. They are not study years.
 OFFSET_START = pd.Timestamp("1986-01-01")
 OFFSET_END = pd.Timestamp("1988-12-31")
 
 
 def _as_range(start, end) -> tuple[pd.Timestamp, pd.Timestamp]:
-    start = pd.Timestamp(int(start), 1, 1) if not isinstance(start, str) and int(start) < 10000 else pd.Timestamp(start)
-    end = pd.Timestamp(int(end), 12, 31) if not isinstance(end, str) and int(end) < 10000 else pd.Timestamp(end)
-    return start, end
+    if isinstance(start, pd.Timestamp):
+        start_ts = start
+    elif isinstance(start, str):
+        start_ts = pd.Timestamp(start)
+    elif int(start) < 10000:
+        start_ts = pd.Timestamp(int(start), 1, 1)
+    else:
+        start_ts = pd.Timestamp(start)
+    if isinstance(end, pd.Timestamp):
+        end_ts = end
+    elif isinstance(end, str):
+        end_ts = pd.Timestamp(end)
+    elif int(end) < 10000:
+        end_ts = pd.Timestamp(int(end), 12, 31)
+    else:
+        end_ts = pd.Timestamp(end)
+    return start_ts, end_ts
 
 
 def _read_power(start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
     frames = []
-    for path in POWER_FILES:
+    for path in _power_files():
         if not path.exists():
             continue
         frame = pd.read_csv(path, parse_dates=["date"], index_col="date")
@@ -50,11 +65,17 @@ def _read_power(start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
 def _read_chirps(index: pd.DatetimeIndex) -> pd.Series:
     folder = ROOT / "data" / "raw" / "chirps"
     frames = []
-    if folder.exists():
+    if folder.is_dir():
         for path in sorted(folder.glob("katumani_chirps_*_p05.csv")):
             if re.fullmatch(r"katumani_chirps_\d{4}_p05\.csv", path.name) is None:
                 continue
             frames.append(pd.read_csv(path, parse_dates=["date"], index_col="date")["rain"])
+        gee = folder / "gee"
+        if gee.is_dir():
+            for path in sorted(gee.glob("chirps_*.csv")):
+                if not re.fullmatch(r"chirps_\d{4}\.csv", path.name):
+                    continue
+                frames.append(pd.read_csv(path, parse_dates=["date"], index_col="date")["rain"])
     if not frames:
         return pd.Series(pd.NA, index=index, name="rain", dtype="Float64")
     rain = pd.concat(frames).sort_index()

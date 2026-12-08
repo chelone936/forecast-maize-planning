@@ -70,7 +70,7 @@ def write_plan_file(source: Path, dest: Path, plan: Plan, met_path: Path) -> Pat
     weather["FileName"] = Path(met_path).as_posix()
     year = int(str(plan.sowing_date)[:4])
     clock["Start"] = f"{year}-01-01T00:00:00"
-    clock["End"] = f"{year + 1}-06-30T00:00:00"
+    clock["End"] = f"{year + 1}-03-31T00:00:00"
     sow = (
         f' [Maize].Sow(population:{_number(plan.density_per_m2)}, cultivar:"{plan.variety}", '
         "depth:50, rowSpacing:750);"
@@ -79,6 +79,14 @@ def write_plan_file(source: Path, dest: Path, plan: Plan, met_path: Path) -> Pat
     dose = f' [Fertiliser].Apply({_number(plan.fertilizer_n_kg_ha)}, "NH4NO3N", 10);'
     nitrogen["OperationsList"] = [_operation(plan.sowing_date, dose)]
     datastore = _find(data, lambda node: node.get("Name") == "DataStore")
+    if datastore is not None:
+        keep = []
+        for child in datastore.get("Children") or []:
+            type_name = str(child.get("$type", ""))
+            if "PostSimulationTools" in type_name or "ExcelInput" in type_name:
+                continue
+            keep.append(child)
+        datastore["Children"] = keep
     children = [node for node in (datastore, simulation) if node is not None]
     edited = {key: value for key, value in data.items() if key != "Children"}
     edited["Children"] = children

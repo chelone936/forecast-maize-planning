@@ -19,6 +19,17 @@ def test_power_check_years_look_like_katumani():
     assert df["radn"].between(5, 30).mean() > 0.8
 
 
+def test_power_from_2025_has_every_day_through_march_2026():
+    matches = sorted((ROOT / "data" / "raw" / "power").glob("katumani_power_20250101_*.csv"))
+    if not matches:
+        pytest.skip("POWER from 2025 has not been downloaded")
+    df = pd.read_csv(matches[-1], parse_dates=["date"])
+    dates = pd.to_datetime(df["date"]).sort_values()
+    assert dates.max() >= pd.Timestamp("2026-03-31")
+    assert list(dates) == list(pd.date_range(dates.min(), dates.max(), freq="D"))
+    assert df[["radn", "maxt", "mint", "rain_power"]].isna().sum().sum() == 0
+
+
 def test_power_study_years_have_every_day():
     path = ROOT / "data" / "raw" / "power" / "katumani_power_20010101_20241231.csv"
     if not path.exists():

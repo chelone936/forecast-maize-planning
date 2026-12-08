@@ -50,7 +50,7 @@ def tav_amp(df: pd.DataFrame) -> tuple[float, float]:
 
 
 def write_met(df: pd.DataFrame, path, lat: float) -> tuple[float, float]:
-    df = df.sort_index()
+    df = df.sort_index().astype(float).round(3)
     tav, amp = tav_amp(df)
     lines = [
         "[weather.met.weather]",

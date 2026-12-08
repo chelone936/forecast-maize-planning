@@ -298,10 +298,22 @@ def download_point_gee(first_year: int, last_year: int, lat=None, lon=None) -> p
         start = pd.Timestamp(year, 1, 1)
         end = pd.Timestamp(year, 12, 31)
         expected = (end - start).days + 1
-        if len(frame) != expected or frame.index.min() != start or frame.index.max() != end:
+        span = pd.date_range(frame.index.min(), frame.index.max(), freq="D") if len(frame) else pd.DatetimeIndex([])
+        continuous = len(frame) > 0 and frame.index.equals(span) and bool(frame["rain"].notna().all())
+        full_year = continuous and len(frame) == expected and frame.index.min() == start and frame.index.max() == end
+        # A year still in progress has no 31 December image. Keep it when it starts on 1 January and reaches 31 March.
+        partial_ok = (
+            continuous
+            and year >= pd.Timestamp.today().year
+            and frame.index.min() == start
+            and frame.index.max() >= pd.Timestamp(year, 3, 31)
+        )
+        if not full_year and not partial_ok:
             raise RuntimeError(
-                f"Earth Engine {year} has {len(frame)} days, from {frame.index.min()} to {frame.index.max()}. Expected {expected} days."
+                f"Earth Engine {year} has {len(frame)} days, from {frame.index.min() if len(frame) else 'none'} to {frame.index.max() if len(frame) else 'none'}. Expected {expected} days."
             )
+        if partial_ok and not full_year:
+            log.info("CHIRPS %s is available through %s.", year, frame.index.max().date())
         csv_path.parent.mkdir(parents=True, exist_ok=True)
         frame.to_csv(csv_path)
         log.info("Saved %s. Cell lat=%s lon=%s", csv_path.name, frame["latitude"].iloc[0], frame["longitude"].iloc[0])

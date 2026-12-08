@@ -2,6 +2,7 @@
 
 import argparse
 import logging
+from pathlib import Path
 
 import pandas as pd
 
@@ -15,23 +16,34 @@ from agrisage_data.weather import real_weather
 log = logging.getLogger("make_met")
 
 STATION_TAV = 19.1
+# Matches the APSIM clock end in agrisage_agents.simulator.write_plan_file.
+SEASON_CLOCK_END = (3, 31)
 
 
-def build_from_disk(year: int) -> pd.DataFrame:
-    """One calendar year from files already saved. Temperature includes the monthly station offsets."""
-    weather = real_weather(year, year, corrected=True)
+def season_span(sowing_year: int) -> tuple[pd.Timestamp, pd.Timestamp]:
+    """1 January of the sowing year through 31 March of the next year."""
+    start = pd.Timestamp(int(sowing_year), 1, 1)
+    end = pd.Timestamp(int(sowing_year) + 1, SEASON_CLOCK_END[0], SEASON_CLOCK_END[1])
+    return start, end
+
+
+def build_from_disk(sowing_year: int) -> pd.DataFrame:
+    """Season weather from files on disk. Temperature uses monthly station offsets."""
+    start, end = season_span(sowing_year)
+    weather = real_weather(start, end, corrected=True)
     missing = weather.index[weather["rain"].isna()]
     if len(missing):
         sample = ", ".join(str(day.date()) for day in missing[:8])
         raise FileNotFoundError(
-            f"CHIRPS rain on disk does not cover {year}. Missing {len(missing)} days. First dates: {sample}"
+            f"CHIRPS rain on disk does not cover {start.date()} to {end.date()}. "
+            f"Missing {len(missing)} days. First dates: {sample}"
         )
     table = weather[["radn", "maxt", "mint", "rain"]].astype(float)
     return fill_short_gaps(table)
 
 
-def check_met(path, year: int, lat: float) -> pd.DataFrame:
-    """No missing days, ranges that make sense at Katumani, and a header that matches the table."""
+def check_met(path, sowing_year: int, lat: float) -> pd.DataFrame:
+    """No missing days over the season span, sane ranges, and header tav/amp match the table."""
     text = path.read_text(encoding="utf-8")
     header = "year day radn maxt mint rain"
     if header not in text:
@@ -39,7 +51,8 @@ def check_met(path, year: int, lat: float) -> pd.DataFrame:
     if f"latitude = {lat} (DECIMAL DEGREES)" not in text:
         raise RuntimeError(f"{path.name} latitude is not {lat}")
     df = read_met(path)
-    expected = pd.date_range(f"{year}-01-01", f"{year}-12-31", freq="D")
+    start, end = season_span(sowing_year)
+    expected = pd.date_range(start, end, freq="D")
     missing = expected.difference(df.index)
     if len(df) != len(expected) or len(missing):
         sample = ", ".join(str(day.date()) for day in missing[:8])
@@ -72,6 +85,14 @@ def build(start: int, end: int, res: str, method: str = "gee") -> pd.DataFrame:
     return fill_short_gaps(weather)
 
 
+def write_season_from_disk(sowing_year: int, lat: float) -> Path:
+    weather = build_from_disk(sowing_year)
+    path = ROOT / "data" / "processed" / "met" / f"katumani_{sowing_year}.met"
+    write_met(weather, path, lat)
+    check_met(path, sowing_year, lat)
+    return path
+
+
 def main():
     parser = argparse.ArgumentParser(description="Build the Katumani APSIM weather file")
     parser.add_argument("--start", type=int, default=2001)
@@ -79,19 +100,19 @@ def main():
     parser.add_argument("--res", choices=["p05", "p25"], default="p05")
     parser.add_argument("--method", choices=["gee", "files"], default="gee")
     parser.add_argument("--from-disk", action="store_true", help="Use POWER and CHIRPS files already on disk")
-    parser.add_argument("--year", type=int, help="Calendar year for --from-disk")
+    parser.add_argument("--year", type=int, help="Sowing year for --from-disk (one season)")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     site = load_site()
+    lat = float(site["lat"])
 
     if args.from_disk:
-        if args.year is None:
-            parser.error("--from-disk needs --year")
-        weather = build_from_disk(args.year)
-        path = ROOT / "data" / "processed" / "met" / f"katumani_{args.year}.met"
-        write_met(weather, path, site["lat"])
-        check_met(path, args.year, site["lat"])
-        log.info("Wrote %s (%d days) from files already on disk.", path, len(weather))
+        years = [args.year] if args.year is not None else list(range(args.start, args.end + 1))
+        if args.year is None and args.start > args.end:
+            parser.error("--start must be <= --end")
+        for year in years:
+            path = write_season_from_disk(year, lat)
+            log.info("Wrote %s (%d days) from files already on disk.", path, len(read_met(path)))
         return
 
     weather = build(args.start, args.end, args.res, args.method)
@@ -119,7 +140,6 @@ def main():
         ),
         encoding="utf-8",
     )
-    # Touch tav_amp so a reader can recompute the same numbers from the table.
     again, _ = tav_amp(weather)
     if abs(again - tav) > 1e-9:
         raise RuntimeError("tav written to the file does not match the table")
