@@ -5,6 +5,7 @@ outputs/
 *.nc
 *.idx
 .cdsapirc
+.env
 config/local.yaml
 __pycache__/
 *.egg-info/
