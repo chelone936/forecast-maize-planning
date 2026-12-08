@@ -85,7 +85,7 @@ def joules_to_mj_per_day(accumulated_joules) -> np.ndarray:
 
 
 def issue_date_problem(times, year: int) -> str | None:
-    stamps = pd.to_datetime(list(times))
+    stamps = pd.to_datetime(np.atleast_1d(np.asarray(times)))
     if len(stamps) == 0:
         return "no issue date"
     expected = pd.Timestamp(int(year), 9, 1)
@@ -214,6 +214,9 @@ def sync_year(client, state: dict, year: int, folder: Path, area: list[float], s
     if last and last["status"] in {"failed", "rejected"} and not _queue_limited(last.get("error", "")) and last.get("system") == "5":
         return "failed"
     if not submit:
+        # A queue rejection still has to be sent later. Counting it as failed ended the run.
+        if last and _queue_limited(last.get("error", "")):
+            return "waiting"
         return "failed" if last and last["status"] in {"failed", "rejected"} else (last["status"] if last else "missing")
     if last and _queue_limited(last.get("error", "")):
         system = "51"

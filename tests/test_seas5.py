@@ -95,6 +95,7 @@ def test_units_become_mm_celsius_and_megajoules():
 
 def test_forecast_check_catches_the_calendar_the_members_and_the_units():
     assert issue_date_problem(["2017-09-01", "2017-09-01"], 2017) is None
+    assert issue_date_problem(np.datetime64("2017-09-01"), 2017) is None
     assert "2017-09-02" in issue_date_problem(["2017-09-02"], 2017)
     dates = pd.date_range("2017-10-01", "2017-12-31", freq="D")
     rows = []
@@ -196,6 +197,27 @@ def test_a_full_queue_is_retried_as_system_51_one_year_at_a_time(tmp_path):
     assert len(client.submitted) == 2
     assert client.submitted[1].split("-")[1] == "51"
     assert second["by_year"]["2018"] == "missing"
+
+
+def test_a_queue_rejection_waits_while_another_year_is_open(tmp_path):
+    client = _Client()
+    area = [-1.08, 36.74, -2.08, 37.74]
+    (tmp_path / "requests.json").write_text(json.dumps({"requests": [
+        {"year": 2017, "request_id": "open-2017", "system": "51", "status": "accepted", "target": "seas5_2017_09.grib", "error": "", "check": []},
+        {"year": 2018, "request_id": "old-2018", "system": "5", "status": "rejected", "target": "seas5_2018_09.grib", "error": "Maximum number queued requests", "check": []},
+    ]}), encoding="utf-8")
+    client.store["open-2017"] = {"status": "accepted"}
+    held = run_queue(client, [2017, 2018], tmp_path, area=area, once=True, one_at_a_time=True)
+    assert held["waiting"] >= 1
+    assert client.submitted == []
+    client.store["open-2017"]["status"] = "successful"
+    saved = run_queue(client, [2017, 2018], tmp_path, area=area, once=True, one_at_a_time=True)
+    assert saved["downloaded"] == 1
+    assert saved["waiting"] >= 1
+    assert client.submitted == []
+    nxt = run_queue(client, [2017, 2018], tmp_path, area=area, once=True, one_at_a_time=True)
+    assert nxt["submitted"] == 1
+    assert client.submitted[0].split("-")[1] == "51"
 
 
 def test_summary_labels_the_forecast_seas5(tmp_path, monkeypatch):
