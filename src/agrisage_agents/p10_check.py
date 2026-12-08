@@ -42,7 +42,12 @@ def load_reference_yields(year: int) -> list[float]:
     path = cache_path(year)
     if path.is_file():
         payload = json.loads(path.read_text(encoding="utf-8"))
-        return [float(v) for v in payload["yields_kg_ha"]]
+        from agrisage_agents.provenance import hashes_match
+
+        yields = [float(v) for v in payload["yields_kg_ha"]]
+        if len(yields) == 25 and all(v > 0 for v in yields) and hashes_match(payload.get("input_hashes") or {}, year):
+            if payload.get("soil_scenario") == active_scenario_name():
+                return yields
     from agrisage_agents import simulator
 
     paths = [str(p) for p in member_weather_paths(year)]

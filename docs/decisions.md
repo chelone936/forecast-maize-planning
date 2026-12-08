@@ -1,5 +1,17 @@
 # Decisions
 
+## 2026-12-08 — Sowing date year in rule check
+
+- Rule check now requires `plan.sowing_date` to use the same calendar year as the target season. Month-day window checks alone let models return e.g. `2024-11-30` for a 2017 run, which broke APSIM weather alignment.
+
+## 2026-12-08 — APSIM global lock
+
+- `Models.exe` runs acquire a lock file under `outputs/apsim/.models.lock` so reference grids and agent seasons do not run APSIM concurrently on Windows.
+
+## 2026-12-08 — 2026 member weather cache
+
+- `reference_fixed_members_2026.json` holds 25-member yields for the p10 rule when planning year 2026. It is built from SEAS5 member weather only. Year 2026 is not passed to `score_run` or the evaluation batch.
+
 ## 2026-12-08 — APSIM database naming (scoring bug)
 
 - **Issue:** Observed scoring used `katumani_{sowing_date}.db` while `Models.exe` wrote `katumani_{sowing_date}_m00.db`, and filenames ignored density, nitrogen, and soil. Grid and reference yields could read the wrong database or overwrite each other.

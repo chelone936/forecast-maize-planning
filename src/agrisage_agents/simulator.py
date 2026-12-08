@@ -3,6 +3,8 @@
 import json
 import os
 import sqlite3
+import time
+from contextlib import contextmanager
 import statistics
 import subprocess
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -178,6 +180,31 @@ def plan_db_path(plan: Plan, *, soil_scenario: str | None = None, member_tag: st
     return simulation_db_path(plan, soil_scenario=soil_scenario, member_tag=member_tag)
 
 
+@contextmanager
+def _apsim_lock(timeout: float = 7200):
+    """One Models.exe run at a time (Windows-friendly lock file)."""
+    lock = ROOT / "outputs" / "apsim" / ".models.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    started = time.time()
+    while True:
+        try:
+            fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, str(os.getpid()).encode("ascii"))
+            os.close(fd)
+            break
+        except FileExistsError:
+            if time.time() - started > timeout:
+                raise TimeoutError(f"Timed out waiting for APSIM lock ({lock.name}).")
+            time.sleep(1.5)
+    try:
+        yield
+    finally:
+        try:
+            lock.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def _run_one_member(plan: Plan, met_path: Path, *, soil_scenario: str | None, member_tag: str) -> float:
     exe = models_exe()
     met_path = Path(met_path)
@@ -187,7 +214,8 @@ def _run_one_member(plan: Plan, met_path: Path, *, soil_scenario: str | None, me
     soil = soil_scenario if soil_scenario is not None else active_scenario_name()
     dest = simulation_apsimx_path(plan, soil_scenario=soil, member_tag=member_tag)
     write_plan_file(apsimx_path(), dest, plan, met_path, soil_scenario=soil_scenario)
-    completed = subprocess.run([str(exe), str(dest)], cwd=str(work), capture_output=True, text=True)
+    with _apsim_lock():
+        completed = subprocess.run([str(exe), str(dest)], cwd=str(work), capture_output=True, text=True)
     if completed.returncode != 0:
         detail = (completed.stderr or completed.stdout or "").strip()
         raise RuntimeError(f"Models.exe failed ({completed.returncode}). {detail[-500:]}")
@@ -217,7 +245,8 @@ def _run_apsim(plan: Plan, met_paths: list[Path], *, soil_scenario: str | None =
             p90=value,
             notes="APSIM Models.exe single member.",
         )
-    workers = max(1, (os.cpu_count() or 2) - 1)
+    workers = int(os.environ.get("AGRISAGE_APSIM_WORKERS", max(1, (os.cpu_count() or 2) - 1)))
+    workers = max(1, workers)
     yields: list[float] = [0.0] * len(met_paths)
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {

@@ -26,7 +26,10 @@ def main(argv=None) -> int:
     except Exception as exc:
         print(str(exc), file=sys.stderr)
         return 1
-    print(f"Wrote {out.relative_to(ROOT)}")
+    try:
+        print(f"Wrote {out.relative_to(ROOT)}")
+    except ValueError:
+        print(f"Wrote {out}")
     return 0
 
 

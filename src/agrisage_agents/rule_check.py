@@ -35,10 +35,21 @@ def _float_allowed(values: list[str]) -> set[float]:
     return {float(v) for v in values}
 
 
-def check_plan(plan: Plan, path: Path | None = None) -> RuleCheckResult:
+def check_plan(plan: Plan, path: Path | None = None, *, season_year: int | None = None) -> RuleCheckResult:
     """Density is always capped at 4.5 plants/m2. Other fields follow options.csv when listed."""
     allowed = load_options(path)
     violations = []
+    sow_parts = str(plan.sowing_date).split("-")
+    if len(sow_parts) != 3:
+        violations.append(f"sowing date {plan.sowing_date!r} must be YYYY-MM-DD")
+    elif season_year is not None:
+        try:
+            if int(sow_parts[0]) != int(season_year):
+                violations.append(
+                    f"sowing date {plan.sowing_date} is not in season year {season_year}"
+                )
+        except (TypeError, ValueError):
+            violations.append(f"sowing date {plan.sowing_date!r} is not a valid YYYY-MM-DD")
     if plan.density_per_m2 > DENSITY_CAP:
         violations.append(f"density {plan.density_per_m2} is above 4.5 plants/m2")
 
@@ -51,7 +62,7 @@ def check_plan(plan: Plan, path: Path | None = None) -> RuleCheckResult:
         violations.append(f"variety {plan.variety} is not in options.csv")
 
     window = allowed.get("sowing_date") or []
-    if len(window) >= 2:
+    if len(window) >= 2 and len(sow_parts) == 3:
         start, end = window[0], window[1]
         md = _month_day(plan.sowing_date)
         if not (start <= md <= end):

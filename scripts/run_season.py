@@ -1,8 +1,11 @@
 """One planning loop. Canned replies are the default. --llm gemini uses GEMINI_API_KEY."""
 
 import argparse
+import os
 import sys
 import time
+
+os.environ.setdefault("AGRISAGE_APSIM_WORKERS", "1")
 from datetime import datetime
 from pathlib import Path
 

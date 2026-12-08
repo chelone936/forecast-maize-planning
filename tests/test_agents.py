@@ -43,6 +43,17 @@ def test_rule_check_rejects_density_6_2():
     assert any("density" in item for item in result.violations)
 
 
+def test_rule_check_rejects_wrong_sowing_year():
+    plan = Plan(
+        variety="Katumani",
+        sowing_date="2024-11-01",
+        density_per_m2=4.22,
+        fertilizer_n_kg_ha=0,
+        rationale="wrong year",
+    )
+    assert check_plan(plan, season_year=2017).passed is False
+
+
 def test_rule_check_rejects_sowing_before_window():
     plan = Plan(
         variety="Katumani",

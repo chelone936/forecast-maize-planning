@@ -1,70 +1,197 @@
-"""Run planning + scoring repeats for evaluation years. Logs failures; continues."""
+"""Run planning + scoring repeats for evaluation years. Resumable; logs to outputs/runs/."""
+
+from __future__ import annotations
 
 import argparse
+import json
+import os
+import re
 import subprocess
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
+from agrisage_agents.provenance import hashes_match
 from agrisage_data.seas5 import summary_path
 from agrisage_data.site import ROOT
 
 EVAL_YEARS = list(range(2017, 2026))
-MODELS = ("gemini", "qwen")
+DEFAULT_MODELS = ("gemini", "qwen")
+PY = ROOT / ".venv" / "Scripts" / "python.exe"
+LOG = ROOT / "outputs" / "runs" / "evaluation_batch.log"
+GEMINI_PAUSE_DEFAULT = 900
+
+
+def run_path(year: int, model: str, repeat: int) -> Path:
+    return ROOT / "outputs" / "runs" / f"{year}_{model}_r{repeat}.json"
+
+
+def score_path(year: int, model: str, repeat: int) -> Path:
+    return ROOT / "outputs" / "scores" / f"{year}_{model}_r{repeat}.json"
+
+
+def score_valid(path: Path, year: int) -> bool:
+    if not path.is_file():
+        return False
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return False
+    if payload.get("year") != year or payload.get("year") == 2026:
+        return False
+    if "yield_kg_ha" not in payload or "input_hashes" not in payload:
+        return False
+    return hashes_match(payload.get("input_hashes") or {}, year)
+
+
+def append_log(line: str) -> None:
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    with LOG.open("a", encoding="utf-8") as handle:
+        handle.write(line + "\n")
+
+
+def run_job(year: int, model: str, repeat: int, timeout: int) -> tuple[bool, str]:
+    out_run = run_path(year, model, repeat)
+    out_score = score_path(year, model, repeat)
+    if score_valid(out_score, year):
+        return True, "skipped (valid score)"
+    if out_run.is_file() and not score_valid(out_score, year):
+        proc = subprocess.run(
+            [str(PY), "scripts/score_run.py", "--run", str(out_run), "--out", str(out_score)],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
+        if proc.returncode == 0 and score_valid(out_score, year):
+            return True, "scored existing run"
+        return False, proc.stderr[-400:] if proc.stderr else "score failed"
+
+    env = os.environ.copy()
+    env.setdefault("AGRISAGE_APSIM_WORKERS", "1")
+    cmd = [
+        str(PY),
+        "scripts/run_season.py",
+        "--year",
+        str(year),
+        "--llm",
+        model,
+        "--simulator",
+        "apsim",
+        "--repeat",
+        str(repeat),
+        "--out",
+        str(out_run),
+    ]
+    proc = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True, timeout=timeout, env=env)
+    if proc.returncode != 0:
+        err = proc.stderr or proc.stdout or ""
+        if model == "gemini" and ("429" in err or "quota" in err.lower() or "rate limit" in err.lower()):
+            return False, "gemini_quota"
+        return False, err[-500:]
+    score = subprocess.run(
+        [str(PY), "scripts/score_run.py", "--run", str(out_run), "--out", str(out_score)],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    if score.returncode != 0:
+        return False, score.stderr[-400:] if score.stderr else "score failed"
+    return True, "ok"
+
+
+def parse_retry_seconds(message: str) -> int | None:
+    match = re.search(r"retry(?:.?after)?[^\d]*(\d+)", message.lower())
+    if match:
+        return int(match.group(1))
+    return None
+
+
+def job_order(models: list[str], repeats: int) -> list[tuple[int, str, int]]:
+    order = []
+    for repeat in range(1, repeats + 1):
+        for year in EVAL_YEARS:
+            if not summary_path(year).is_file():
+                continue
+            for model in models:
+                order.append((year, model, repeat))
+    return order
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--repeats", type=int, default=1)
-    parser.add_argument("--models", default=",".join(MODELS))
+    parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument("--models", default=",".join(DEFAULT_MODELS))
+    parser.add_argument("--timeout", type=int, default=7200)
     args = parser.parse_args(argv)
     models = [m.strip() for m in args.models.split(",") if m.strip()]
-    log = ROOT / "outputs" / "runs" / "evaluation_batch.log"
-    log.parent.mkdir(parents=True, exist_ok=True)
-    failures = []
-    py = ROOT / ".venv" / "Scripts" / "python.exe"
-    for year in EVAL_YEARS:
-        if not summary_path(year).is_file():
-            failures.append((year, "missing forecast summary"))
+    jobs = job_order(models, args.repeats)
+    deferred: list[tuple[int, str, int]] = []
+    failures: list[str] = []
+    gemini_paused_until = 0.0
+
+    for year, model, repeat in jobs:
+        key = f"{year} {model} r{repeat}"
+        if score_valid(score_path(year, model, repeat), year):
+            append_log(f"SKIP {key} valid score")
             continue
-        for model in models:
-            for repeat in range(args.repeats):
-                stamp = datetime.now().strftime("%Y%m%dT%H%M%S")
-                line = f"{year} {model} repeat={repeat + 1}/{args.repeats}"
-                try:
-                    proc = subprocess.run(
-                        [str(py), "scripts/run_season.py", "--year", str(year), "--llm", model, "--simulator", "apsim"],
-                        cwd=str(ROOT),
-                        capture_output=True,
-                        text=True,
-                        timeout=3600,
-                    )
-                    if proc.returncode != 0:
-                        failures.append((line, proc.stderr[-400:]))
-                        log.write_text(log.read_text(encoding="utf-8") + f"FAIL {line}\n{proc.stderr}\n", encoding="utf-8") if log.is_file() else log.write_text(f"FAIL {line}\n{proc.stderr}\n", encoding="utf-8")
-                        continue
-                    run_name = [p for p in (proc.stdout or "").split() if p.endswith(".json")]
-                    if not run_name:
-                        failures.append((line, "no run json in output"))
-                        continue
-                    run_path = ROOT / "outputs" / "runs" / run_name[-1]
-                    score = subprocess.run(
-                        [str(py), "scripts/score_run.py", "--run", str(run_path)],
-                        cwd=str(ROOT),
-                        capture_output=True,
-                        text=True,
-                        timeout=600,
-                    )
-                    if score.returncode != 0:
-                        failures.append((line, score.stderr[-400:]))
-                except Exception as exc:
-                    failures.append((line, str(exc)))
-                with log.open("a", encoding="utf-8") as handle:
-                    handle.write(f"OK {line} at {stamp}\n")
+        if model == "gemini" and time.time() < gemini_paused_until:
+            deferred.append((year, model, repeat))
+            continue
+        ok = False
+        reason = ""
+        for attempt in range(2):
+            try:
+                ok, reason = run_job(year, model, repeat, args.timeout)
+            except subprocess.TimeoutExpired:
+                ok, reason = False, "timeout"
+            if ok:
+                break
+            if reason == "gemini_quota":
+                delay = parse_retry_seconds(reason) or GEMINI_PAUSE_DEFAULT
+                gemini_paused_until = time.time() + delay
+                deferred.append((year, model, repeat))
+                append_log(f"PAUSE gemini {delay}s after {key}")
+                break
+            if attempt == 0:
+                append_log(f"RETRY {key}: {reason}")
+                continue
+            failures.append(f"{key}: {reason}")
+            append_log(f"FAIL {key}: {reason}")
+        if ok:
+            append_log(f"OK {key} at {datetime.now().isoformat(timespec='seconds')} ({reason})")
+
+    while deferred:
+        if time.time() < gemini_paused_until:
+            time.sleep(min(60, gemini_paused_until - time.time()))
+            continue
+        year, model, repeat = deferred.pop(0)
+        key = f"{year} {model} r{repeat}"
+        ok = False
+        for attempt in range(2):
+            try:
+                ok, reason = run_job(year, model, repeat, args.timeout)
+            except subprocess.TimeoutExpired:
+                ok, reason = False, "timeout"
+            if ok:
+                append_log(f"OK {key} (deferred) at {datetime.now().isoformat(timespec='seconds')}")
+                break
+            if reason == "gemini_quota":
+                delay = GEMINI_PAUSE_DEFAULT
+                gemini_paused_until = time.time() + delay
+                deferred.append((year, model, repeat))
+                break
+            if attempt == 0:
+                continue
+            failures.append(f"{key}: {reason}")
+            append_log(f"FAIL {key}: {reason}")
+
     if failures:
         print("Failures:", file=sys.stderr)
-        for item, reason in failures:
-            print(f"  {item}: {reason}", file=sys.stderr)
+        for item in failures:
+            print(f"  {item}", file=sys.stderr)
         return 1
     return 0
 

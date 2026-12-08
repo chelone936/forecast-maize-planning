@@ -26,7 +26,7 @@ def coordinate(context: SeasonContext, llm, max_rounds: int = 3, simulator_mode:
     rounds: list[PlanRound] = []
     while iteration < max_rounds:
         last_plan = planner_agent.run(brief, llm, messages, feedback)
-        last_rules = check_plan(last_plan)
+        last_rules = check_plan(last_plan, season_year=context.year)
         if not last_rules.passed:
             rounds.append(PlanRound(plan=last_plan, rule_check=last_rules))
             feedback = "Fix these rule violations:\n" + "\n".join(last_rules.violations)
