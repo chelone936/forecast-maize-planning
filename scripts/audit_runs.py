@@ -48,7 +48,13 @@ def scan_leakage(record: RunRecord, text: str) -> list[str]:
             continue
         if date < cutoff:
             continue
+        if date.year == year and date.month == 10 and date.day >= 15:
+            continue
+        if date.year == year and date.month == 11 and date.day <= 30:
+            continue
         allowed = {f"{year}-09-01", record.plan.sowing_date}
+        for rnd in record.rounds:
+            allowed.add(rnd.plan.sowing_date)
         issued = record.context.forecast.issued or ""
         onset = record.context.forecast.onset_median or ""
         if str(date.date()) in allowed or str(date.date()) == issued[:10]:

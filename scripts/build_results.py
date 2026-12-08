@@ -258,6 +258,12 @@ def main() -> int:
                 fixed_pcts.append(100 * fy / by)
         summary["fixed_pct_of_best"] = round(float(np.mean(fixed_pcts)), 2) if fixed_pcts else None
         lines.append(f"\n## Overall\n\nFixed N0 mean % of best grid (yield): **{summary['fixed_pct_of_best']}**.\n")
+        for model in models:
+            ms = summary["models"][model]
+            lines.append(
+                f"- **{model}** mean % of best (yield): **{ms.get('mean_pct_of_best')}**; "
+                f"net (primary): **{ms.get('mean_pct_of_best_net')}**.\n"
+            )
 
     lines.append("\n## Net return sensitivity (2026 prices, all seasons)\n")
     gem_rows = [r for r in run_rows if r["model"] == "gemini"]
