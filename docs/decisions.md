@@ -1,5 +1,27 @@
 # Decisions
 
+## 2026-12-08 — Evaluation model scope (interim)
+
+- **Gemini only** for the interim supervisor brief. **Qwen** and **Claude** providers stay in the codebase (stubs tested) and can join the batch later with `--models` only. Batch default is `gemini`.
+
+## 2026-12-08 — Net return (second score)
+
+- **Formula:** `net_return_kes_ha = yield_kg_ha × maize_price_per_kg − n_kg_ha × n_cost_per_kg_n` per scenario in `config/economics.yaml`.
+- **Primary scenario:** maize KSh 4,000 per 90 kg bag → **44.44** KES/kg; CAN KSh 4,950 per 50 kg bag, 13 kg N → **380.77** KES/kg N.
+- **Subsidised N:** fertiliser KSh 2,000 per 50 kg bag → **153.85** KES/kg N (maize price as primary).
+- **Low / high maize:** KSh 3,200 and 4,500 per 90 kg bag → **35.56** and **50.00** KES/kg.
+- **Sources:** USDA FAS Kenya Grain and Feed Annual KE2026-0006, 18 March 2026; Kenya News Agency subsidised fertiliser report, Vihiga, 16 September 2026.
+- **Limitations:** one 2026 price set applied to seasons 2017–2025; excludes application labour, transport, and seed cost differences; prices vary by county and month.
+- **Primary score:** yield (kg/ha) until the supervisor decides otherwise. `config/economics.yaml` is **not** part of APSIM provenance hashes.
+
+## 2026-12-08 — Reference grid without SEAS5
+
+- Fixed reference and 24-cell grid for a season run whenever observed `katumani_<year>.met` exists. `reference_fixed_members_<year>.json` is built separately when 25 SEAS5 member mets exist (p10 / planning).
+
+## 2026-12-08 — Leave-one-out static plan ties
+
+- For `best_static_loo`, ties on mean score across other years break by earlier sowing month-day, then lower density, then lower nitrogen.
+
 ## 2026-12-08 — Sowing date year in rule check
 
 - Rule check now requires `plan.sowing_date` to use the same calendar year as the target season. Month-day window checks alone let models return e.g. `2024-11-30` for a 2017 run, which broke APSIM weather alignment.
