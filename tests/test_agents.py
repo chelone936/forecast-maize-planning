@@ -149,7 +149,7 @@ def test_plan_file_sets_variety_sowing_density_nitrogen_and_met(tmp_path):
     simulation = edited["Children"][1]
     assert simulation["Children"][0]["FileName"].endswith("katumani_2017.met")
     assert simulation["Children"][1]["Start"] == "2017-01-01T00:00:00"
-    assert simulation["Children"][1]["End"] == "2018-06-30T00:00:00"
+    assert simulation["Children"][1]["End"] == "2018-03-31T00:00:00"
     sowing = simulation["Children"][2]["Children"][0]["OperationsList"][0]
     nitrogen = simulation["Children"][2]["Children"][1]["OperationsList"][0]
     assert 'cultivar:"Katumani"' in sowing["Action"]

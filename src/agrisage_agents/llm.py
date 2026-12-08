@@ -1,6 +1,6 @@
 """LLM calls. FakeLLMClient runs the loop with no network.
 
-RealLLMClient calls Gemini. The key is read from GEMINI_API_KEY.
+RealLLMClient calls Gemini. The key is GEMINI_API_KEY from the environment or from .env.
 Qwen and Claude can be added later as other LLMClient classes. They are not here.
 """
 
@@ -8,6 +8,8 @@ import json
 import os
 import urllib.error
 import urllib.request
+
+from agrisage_data.site import ROOT
 
 
 class LLMClient:
@@ -172,12 +174,42 @@ def urllib_transport(method: str, url: str, headers: dict, body: bytes | None = 
         return exc.code, exc.read().decode("utf-8", errors="replace")
 
 
+def _dotenv_paths():
+    return (ROOT / ".env", ROOT / "config" / ".env")
+
+
+def _key_in_env_file(path) -> str:
+    if not path.is_file():
+        return ""
+    # ponytail: one KEY=value scan, python-dotenv if this file grows past a single key
+    for line in path.read_text(encoding="utf-8").splitlines():
+        text = line.strip()
+        if not text or text.startswith("#") or "=" not in text:
+            continue
+        name, value = text.split("=", 1)
+        if name.strip() == "GEMINI_API_KEY":
+            return value.strip().strip('"').strip("'")
+    return ""
+
+
+def gemini_api_key() -> str:
+    """GEMINI_API_KEY from the environment, or the same name in .env."""
+    key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if key:
+        return key
+    for path in _dotenv_paths():
+        found = _key_in_env_file(path)
+        if found:
+            return found
+    return ""
+
+
 class RealLLMClient(LLMClient):
     """Gemini. The model is chosen by listing the models the key can use."""
 
     def __init__(self, api_key: str | None = None, transport=None, sleep=None):
         if api_key is None:
-            api_key = os.environ.get("GEMINI_API_KEY", "")
+            api_key = gemini_api_key()
         self.api_key = api_key or ""
         if not self.api_key:
             raise RuntimeError("GEMINI_API_KEY is not set. The Gemini client was not called.")

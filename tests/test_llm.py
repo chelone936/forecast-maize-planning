@@ -23,10 +23,20 @@ def test_choose_flash_skips_preview_and_lite():
     assert choose_flash_model(MODELS["models"]) == "models/gemini-2.0-flash"
 
 
-def test_missing_key_names_the_variable(monkeypatch):
+def test_missing_key_names_the_variable(monkeypatch, tmp_path):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setattr("agrisage_agents.llm._dotenv_paths", lambda: (tmp_path / "missing.env",))
     with pytest.raises(RuntimeError, match="GEMINI_API_KEY"):
         RealLLMClient()
+
+
+def test_dotenv_supplies_the_key(monkeypatch, tmp_path):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    env = tmp_path / ".env"
+    env.write_text('GEMINI_API_KEY="from-dotenv"\n', encoding="utf-8")
+    monkeypatch.setattr("agrisage_agents.llm._dotenv_paths", lambda: (env,))
+    client = RealLLMClient()
+    assert client.api_key == "from-dotenv"
 
 
 def test_gemini_records_the_model_and_the_raw_reply():
@@ -70,8 +80,9 @@ def test_rate_limit_retries_three_times_then_explains():
     assert "test-key" not in str(client.last_raw)
 
 
-def test_gemini_flag_does_not_call_the_api_without_a_key(monkeypatch, capsys):
+def test_gemini_flag_does_not_call_the_api_without_a_key(monkeypatch, capsys, tmp_path):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setattr("agrisage_agents.llm._dotenv_paths", lambda: (tmp_path / "missing.env",))
 
     def fail(*args, **kwargs):
         raise AssertionError("the Gemini API was called")
