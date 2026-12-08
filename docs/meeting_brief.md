@@ -7,7 +7,7 @@ LLM agents plan one Katumani short-rains season from a 1 September SEAS5 forecas
 
 ## What was run
 
-Evaluation years 2017–2025; **Gemini only** (Qwen and Claude on hold). **24** scored agent runs on disk so far; batch repeats 2–3 continue in background. Evaluation soil; 25-member APSIM for planning; p10 gate vs fixed reference.
+Evaluation years 2017–2025; **Gemini only** (Qwen and Claude on hold). **24** scored runs (2017–2024 × 3 repeats); **2025** agent runs await SEAS5. Evaluation soil; 25-member APSIM for planning; p10 gate vs fixed reference.
 
 ## Main results (yield; primary net return in full doc)
 
@@ -16,6 +16,8 @@ Evaluation years 2017–2025; **Gemini only** (Qwen and Claude on hold). **24** 
 | gemini | 42.18 | 48.36 | locked=22, p10_rejected=2 |
 
 Fixed N0 mean % of best: 40.4.
+
+**Gemini 2017 (repeat 1):** SEAS5 median **316 mm**, low confidence; locked **2017-10-15, 2.18, N0**; **p10_rejected** (plan p10 **146** vs ref **258** kg/ha); observed score **3006.9 kg/ha**. Prompts give qualitative N/water advice only (no KES prices).
 
 ## No-forecast grid
 
