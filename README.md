@@ -24,15 +24,27 @@ pip install -e .
 
 From the project folder, with the virtual environment active.
 
-Plan one season. The default replies are canned, and the default simulator is APSIM. The saved run is `outputs/runs/<year>_<time>.json`. It records the forecast source, the model name, and whether the yields came from the stub or from Models.exe.
+Plan one season. The default replies are canned; real planning uses 25 SEAS5 member `.met` files under `data/processed/met/seas5/<year>/`. The saved run is `outputs/runs/<year>_<time>.json` (forecast `source`, model, generation settings, APSIM ensemble stats).
 
 ```powershell
 python scripts/run_season.py --year 2015 --simulator stub
 python scripts/run_season.py --year 2017 --llm gemini
+python scripts/run_season.py --year 2017 --llm qwen
 python scripts/get_seas5.py
 ```
 
-`--llm gemini` reads `GEMINI_API_KEY` and asks Gemini which flash model that key can use. It does not call the API if the variable is missing. `--simulator stub` is the explicit test flag. Without it, the run stops if `config/local.yaml` has no `apsim_bin`, or if that path is not `Models.exe`. The season weather file it looks for is `data/processed/met/katumani_<year>.met`.
+**Reproduce evaluation (phases 3–9):**
+
+```powershell
+python scripts/build_forecast_summaries.py
+python scripts/build_reference_scores.py
+python scripts/run_season.py --year 2017 --llm gemini
+python scripts/score_run.py --run outputs/runs/2017_<timestamp>.json
+python scripts/run_evaluation_batch.py --repeats 1 --models gemini,qwen
+python scripts/build_results.py
+```
+
+`--llm gemini` needs `GEMINI_API_KEY`. `--llm qwen` needs a Qwen model in `ollama list` (JSON format). `--simulator stub` skips APSIM. Real APSIM uses `config/local.yaml` `apsim_bin` and scores with observed `data/processed/met/katumani_<year>.met` via `score_run.py` only (not during planning).
 
 `python scripts/get_seas5.py` requests rain, maximum temperature, minimum temperature, and radiation together, one year at a time, for a 1° box around Katumani. 2017–2025 are first and 2026 is last. Request ids and status are written to `data/raw/seas5/requests.json`. Run it again to collect a finished file and submit only what is still missing.
 

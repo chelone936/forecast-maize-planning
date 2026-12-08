@@ -1,9 +1,11 @@
 """APSIM wrapper. The stub runs only when stub=True."""
 
 import json
+import os
 import sqlite3
 import statistics
 import subprocess
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from agrisage_agents.schemas import Plan, SimulationResult
@@ -110,35 +112,51 @@ def write_plan_file(
     return dest
 
 
+def _harvest_table(connection: sqlite3.Connection) -> str:
+    tables = [row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+    if "HarvestReport" in tables:
+        return "HarvestReport"
+    for name in tables:
+        columns = [row[1] for row in connection.execute(f'PRAGMA table_info("{name}")')]
+        if "GrainWt" in columns:
+            return name
+    raise RuntimeError(f"No GrainWt table. Tables: {tables}")
+
+
 def yield_kg_ha(db_path: Path) -> float:
     """GrainWt in the harvest report is g/m2. Kilograms per hectare is that value times 10."""
+    return harvest_report(db_path)[1]
+
+
+def harvest_report(db_path: Path) -> tuple[str, float]:
+    """Last harvest date (YYYY-MM-DD) and yield kg/ha from the APSIM database."""
     connection = sqlite3.connect(db_path)
     try:
-        tables = [row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")]
-        table = "HarvestReport" if "HarvestReport" in tables else ""
-        if not table:
-            for name in tables:
-                columns = [row[1] for row in connection.execute(f'PRAGMA table_info("{name}")')]
-                if "GrainWt" in columns:
-                    table = name
-                    break
-        if not table:
-            raise RuntimeError(f"No GrainWt table in {Path(db_path).name}. Tables: {tables}")
-        rows = connection.execute(f'SELECT GrainWt FROM "{table}" WHERE GrainWt IS NOT NULL').fetchall()
+        table = _harvest_table(connection)
+        columns = [row[1] for row in connection.execute(f'PRAGMA table_info("{table}")')]
+        date_col = "Clock.Today" if "Clock.Today" in columns else None
+        rows = connection.execute(f'SELECT * FROM "{table}" WHERE GrainWt IS NOT NULL').fetchall()
+        col_names = [d[1] for d in connection.execute(f'PRAGMA table_info("{table}")')]
     finally:
         connection.close()
     if not rows:
         raise RuntimeError(f"{Path(db_path).name} has no GrainWt value.")
-    return float(rows[-1][0]) * 10.0
+    last = dict(zip(col_names, rows[-1]))
+    harvest = str(last.get(date_col or ""))[:10] if date_col else ""
+    return harvest, float(last["GrainWt"]) * 10.0
 
 
-def _run_apsim(plan: Plan, met_path: Path, *, soil_scenario: str | None = None) -> SimulationResult:
+def plan_db_path(plan: Plan) -> Path:
+    return ROOT / "outputs" / "apsim" / f"katumani_{plan.sowing_date}.apsimx"
+
+
+def _run_one_member(plan: Plan, met_path: Path, *, soil_scenario: str | None, member_tag: str) -> float:
     exe = models_exe()
     met_path = Path(met_path)
     if not met_path.is_file():
         raise RuntimeError(f"APSIM was not run. Season weather file is missing: {met_path}")
     work = ROOT / "outputs" / "apsim"
-    dest = work / f"katumani_{plan.sowing_date}.apsimx"
+    dest = work / f"katumani_{plan.sowing_date}_{member_tag}.apsimx"
     write_plan_file(apsimx_path(), dest, plan, met_path, soil_scenario=soil_scenario)
     completed = subprocess.run([str(exe), str(dest)], cwd=str(work), capture_output=True, text=True)
     if completed.returncode != 0:
@@ -147,13 +165,52 @@ def _run_apsim(plan: Plan, met_path: Path, *, soil_scenario: str | None = None) 
     db_path = dest.with_suffix(".db")
     if not db_path.is_file():
         raise RuntimeError(f"Models.exe did not write {db_path.name}.")
-    value = yield_kg_ha(db_path)
+    return yield_kg_ha(db_path)
+
+
+def _percentiles(values: list[float]) -> tuple[float, float, float]:
+    ordered = sorted(values)
+    if len(ordered) == 1:
+        return ordered[0], ordered[0], ordered[0]
+    import numpy as np
+
+    arr = np.asarray(ordered, dtype=float)
+    return float(np.median(arr)), float(np.percentile(arr, 10, method="linear")), float(np.percentile(arr, 90, method="linear"))
+
+
+def _run_apsim(plan: Plan, met_paths: list[Path], *, soil_scenario: str | None = None) -> SimulationResult:
+    if len(met_paths) == 1:
+        value = _run_one_member(plan, met_paths[0], soil_scenario=soil_scenario, member_tag="m00")
+        return SimulationResult(
+            per_member_yields_kg_ha=[value],
+            median=value,
+            p10=value,
+            p90=value,
+            notes="APSIM Models.exe single member.",
+        )
+    workers = max(1, (os.cpu_count() or 2) - 1)
+    yields: list[float] = [0.0] * len(met_paths)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {
+            pool.submit(
+                _run_one_member,
+                plan,
+                met,
+                soil_scenario=soil_scenario,
+                member_tag=f"m{index:02d}",
+            ): index
+            for index, met in enumerate(met_paths)
+        }
+        for future in as_completed(futures):
+            index = futures[future]
+            yields[index] = future.result()
+    median, p10, p90 = _percentiles(yields)
     return SimulationResult(
-        per_member_yields_kg_ha=[value],
-        median=value,
-        p10=value,
-        p90=value,
-        notes=f"APSIM Models.exe. Yield from {db_path.name}, GrainWt g/m2 times 10.",
+        per_member_yields_kg_ha=yields,
+        median=median,
+        p10=p10,
+        p90=p90,
+        notes=f"APSIM Models.exe {len(met_paths)} members, pool size {workers}.",
     )
 
 
@@ -185,4 +242,5 @@ def run_plan(
         return _stub(plan)
     if not weather_files:
         raise RuntimeError("APSIM was not run. No season .met file was given.")
-    return _run_apsim(plan, Path(weather_files[0]), soil_scenario=soil_scenario)
+    paths = [Path(item) for item in weather_files]
+    return _run_apsim(plan, paths, soil_scenario=soil_scenario)

@@ -14,6 +14,14 @@ class ForecastSummary(BaseModel):
     median_rain_mm: float
     members: int
     source: str
+    member_ond_rain_mm: list[float] | None = None
+    ond_rain_p10: float | None = None
+    ond_rain_p90: float | None = None
+    mean_maxt: float | None = None
+    mean_mint: float | None = None
+    onset_median: str | None = None
+    years_used: list[int] | None = None
+    radn_corrected: bool | None = None
 
 
 class SeasonContext(BaseModel):
@@ -85,3 +93,4 @@ class RunRecord(BaseModel):
     rounds: list[PlanRound] = Field(default_factory=list)
     messages: list[dict] = Field(default_factory=list)
     model_name: str = ""
+    generation_settings: dict = Field(default_factory=dict)

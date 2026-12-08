@@ -1,5 +1,15 @@
 # Decisions
 
+## 2026-12-08 — Sentinel in prompts
+
+- Agents receive a **compact pre-season summary** only (latest NDVI before 1 September vs other years; June–August Sentinel-1 VV/VH vs other years). Raw Sentinel tables are not passed to prompts. Filter: `available_to_agents` (strictly before 1 September of the target year).
+
+## 2026-12-08 — SEAS5 summaries and member weather
+
+- **Bias correction:** Leave-one-out by calendar month for September–December. Rain scales by the ratio of observed to forecast mean daily rain; temperature uses an additive offset; radiation is corrected only when the mean absolute monthly offset exceeds **1.0 MJ/m²/day** (record `radn_corrected` in the JSON). Reference years are those with both a daily SEAS5 CSV and observed weather; the target year is never in `years_used`. Hindcasts 1993–2016 may be added later.
+- **Member weather for planning:** 1 Jan–31 Aug observed; 1 Sep–31 Dec bias-corrected SEAS5 member; 1 Jan–31 Mar **Y+1** from calendar-day climatology of season `.met` files on disk, excluding **Y** and **Y+1**. Observed weather from 1 Sep onward must not reach agents.
+- **p10 rejection:** A plan fails if its linear p10 yield over 25 members is below **0.9 ×** the p10 of the fixed reference plan (Katumani, 4.22 plants/m², 0 kg N, 15 Oct) under the same member weathers. Reference member yields are cached under `outputs/scores/`.
+
 ## 2026-12-08 — Planning options
 
 - `config/options.csv` matches the proposed Katumani list: varieties **Katumani** only; sowing **15 October–30 November** (stored as month-day `10-15` to `11-30`); densities **1.1, 2.18, 4.22** plants/m²; nitrogen **0 or 120** kg N/ha. A later-maturing cultivar is not added because `Maize.apsimx` does not identify which alternate cultivar matures later.

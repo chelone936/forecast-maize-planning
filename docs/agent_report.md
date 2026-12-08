@@ -1,5 +1,7 @@
 # Project status for review — 6 December 2026
 
+**Superseded (8 December 2026):** use [`docs/project_status_2026-12-08.md`](project_status_2026-12-08.md), [`docs/progress_2026-12-08.md`](progress_2026-12-08.md), and [`docs/decisions.md`](decisions.md).
+
 This file replaces the 28 November stub that used to live here. It is a handoff for another agent. It describes the repo as checked on 6 December 2026. Data under `data/` and `outputs/` is gitignored, so a clone does not contain it. The facts below were read from this machine.
 
 ## What the project is

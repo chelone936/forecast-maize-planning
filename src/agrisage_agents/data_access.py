@@ -4,7 +4,7 @@ import json
 
 import pandas as pd
 
-from agrisage_data.sentinel import available_to_agents
+from agrisage_agents.sentinel_summary import build_pre_season_summary
 from agrisage_data.site import ROOT
 from agrisage_agents.schemas import ForecastSummary, SeasonContext
 
@@ -28,22 +28,8 @@ def get_season_context(year: int) -> SeasonContext:
     return SeasonContext(
         year=int(year),
         forecast=forecast,
-        pre_season_obs=_pre_season(int(year)),
+        pre_season_obs=build_pre_season_summary(int(year)),
         soil_info={"source": "outputs/checks/soil.md"} if (ROOT / "outputs" / "checks" / "soil.md").exists() else None,
     )
 
 
-def _pre_season(year: int) -> dict | None:
-    folder = ROOT / "data" / "raw" / "sentinel"
-    if not folder.exists():
-        return None
-    obs = {}
-    for path in sorted(folder.glob("*.csv")):
-        frame = pd.read_csv(path)
-        if "date" not in frame.columns:
-            continue
-        kept = available_to_agents(frame, year)
-        if kept.empty:
-            continue
-        obs[path.stem] = json.loads(kept.to_json(orient="records", date_format="iso"))
-    return obs or None

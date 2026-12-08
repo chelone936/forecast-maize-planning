@@ -1,6 +1,6 @@
 """Run one season. Every hand-off comes back here."""
 
-from agrisage_agents import climate_agent, expert_agent, planner_agent, simulator
+from agrisage_agents import climate_agent, expert_agent, planner_agent, p10_check, simulator
 from agrisage_agents.rule_check import check_plan
 from agrisage_agents.schemas import (
     CoordinatorDecision,
@@ -31,20 +31,32 @@ def coordinate(context: SeasonContext, llm, max_rounds: int = 3, simulator_mode:
             iteration += 1
             continue
         best = last_plan
-        last_expert = expert_agent.run(last_plan, brief, llm, messages)
-        rounds.append(PlanRound(plan=last_plan, rule_check=last_rules, expert=last_expert))
-        if not last_expert.approved:
-            feedback = "The expert was not satisfied:\n" + "\n".join(last_expert.concerns + last_expert.suggestions)
-            iteration += 1
-            continue
         result = simulator.run_plan(
             last_plan,
             weather_files=list(weather_files or []),
             stub=simulator_mode == "stub",
         )
+        try:
+            p10_ok, ref_p10, plan_p10 = p10_check.evaluate(context.year, result)
+        except FileNotFoundError:
+            p10_ok, ref_p10, plan_p10 = True, 0.0, float(result.p10)
+        if not p10_ok:
+            rounds.append(PlanRound(plan=last_plan, rule_check=last_rules))
+            feedback = (
+                f"The plan's p10 yield ({plan_p10:.0f} kg/ha) is below 0.9 × the fixed reference p10 "
+                f"({ref_p10:.0f} kg/ha). Revise for lower risk."
+            )
+            iteration += 1
+            continue
+        last_expert = expert_agent.run(last_plan, brief, llm, messages, simulation=result, ref_p10=ref_p10)
+        rounds.append(PlanRound(plan=last_plan, rule_check=last_rules, expert=last_expert))
+        if not last_expert.approved:
+            feedback = "The expert was not satisfied:\n" + "\n".join(last_expert.concerns + last_expert.suggestions)
+            iteration += 1
+            continue
         decision = CoordinatorDecision(
             action="lock",
-            reason="The plan passed the rules and the expert approved it.",
+            reason="The plan passed the rules, the p10 check, and the expert approved it.",
             iteration=iteration,
         )
         return RunRecord(

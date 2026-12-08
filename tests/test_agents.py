@@ -90,7 +90,7 @@ def test_rule_check_rejects_density_6():
 
 
 def test_coordinator_locks_after_3_rounds():
-    record = coordinate(_context(), FakeLLMClient(expert_approved=False), max_rounds=3)
+    record = coordinate(_context(), FakeLLMClient(expert_approved=False), max_rounds=3, simulator_mode="stub")
     assert record.decision.action == "lock"
     assert record.decision.iteration == 3
     assert record.simulation is None
@@ -124,6 +124,27 @@ def test_missing_forecast_is_labelled_demo(monkeypatch):
     assert load_context(2015).forecast.source == "demo"
 
 
+def test_season_run_records_seas5_when_summary_on_disk(tmp_path, monkeypatch):
+    folder = tmp_path / "data" / "processed" / "forecasts"
+    folder.mkdir(parents=True)
+    payload = {
+        "forecast": {
+            "year": 2015,
+            "issued": "2015-09-01",
+            "chance_dry": 0.2,
+            "chance_normal": 0.5,
+            "chance_wet": 0.3,
+            "median_rain_mm": 280,
+            "members": 25,
+            "source": "seas5",
+        }
+    }
+    (folder / "seas5_2015.json").write_text(json.dumps(payload), encoding="utf-8")
+    monkeypatch.setattr("agrisage_agents.data_access.ROOT", tmp_path)
+    monkeypatch.setattr("scripts.run_season.ROOT", tmp_path)
+    assert run_season_main(["--year", "2015", "--simulator", "stub"]) == 0
+
+
 def test_saved_forecast_is_used_when_the_file_exists(tmp_path, monkeypatch):
     folder = tmp_path / "data" / "processed" / "forecasts"
     folder.mkdir(parents=True)
@@ -142,6 +163,23 @@ def test_saved_forecast_is_used_when_the_file_exists(tmp_path, monkeypatch):
     context = get_season_context(2015)
     assert context.forecast.source == "seas5"
     assert context.forecast.median_rain_mm == 280
+
+
+def test_climate_prompt_has_no_sentinel_on_or_after_issue(tmp_path, monkeypatch):
+    folder = tmp_path / "data" / "processed"
+    (folder / "forecasts").mkdir(parents=True)
+    (folder / "sentinel").mkdir(parents=True)
+    payload = {"forecast": {"year": 2017, "issued": "2017-09-01", "chance_dry": 0.3, "chance_normal": 0.4, "chance_wet": 0.3, "median_rain_mm": 250, "members": 25, "source": "seas5"}}
+    (folder / "forecasts" / "seas5_2017.json").write_text(json.dumps(payload), encoding="utf-8")
+    (folder / "sentinel" / "s2_ndvi_x.csv").write_text(
+        "date,ndvi\n2017-08-15,0.4\n2017-09-02,0.9\n", encoding="utf-8"
+    )
+    monkeypatch.setattr("agrisage_agents.data_access.ROOT", tmp_path)
+    monkeypatch.setattr("agrisage_agents.sentinel_summary.ROOT", tmp_path)
+    context = get_season_context(2017)
+    assert context.pre_season_obs is not None
+    assert context.pre_season_obs["ndvi"]["latest_date"] == "2017-08-15"
+    assert "2017-09-02" not in json.dumps(context.pre_season_obs)
 
 
 def test_agents_cannot_request_real_season_weather():

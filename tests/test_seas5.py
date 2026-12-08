@@ -66,6 +66,8 @@ def test_chances_sum_to_one():
 
 
 def test_member_file_covers_the_year():
+    from agrisage_data.seas5 import stitch_member_season
+
     dates = pd.date_range("2015-01-01", "2015-12-31", freq="D")
     real = pd.DataFrame({"radn": 18.0, "maxt": 26.0, "mint": 14.0, "rain": 1.0}, index=dates)
     member = real.copy()
@@ -74,9 +76,13 @@ def test_member_file_covers_the_year():
     assert stitched.index.min() == pd.Timestamp("2015-01-01")
     assert stitched.index.max() == pd.Timestamp("2015-12-31")
     assert len(stitched) == 365
-    # January stays the observed rain. September uses the member.
     assert stitched.loc[pd.Timestamp("2015-01-15"), "rain"] == 1.0
     assert stitched.loc[pd.Timestamp("2015-09-15"), "rain"] == 2.0
+    tail = pd.date_range("2016-01-01", "2016-03-31", freq="D")
+    clim = pd.DataFrame({"radn": 17.0, "maxt": 25.0, "mint": 13.0, "rain": 0.5}, index=tail)
+    season = stitch_member_season(real, member, 2015, clim)
+    assert season.index.max() == pd.Timestamp("2016-03-31")
+    assert season.loc[pd.Timestamp("2016-02-01"), "rain"] == 0.5
     assert np.isfinite(stitched.to_numpy()).all()
 
 
@@ -218,6 +224,21 @@ def test_a_queue_rejection_waits_while_another_year_is_open(tmp_path):
     nxt = run_queue(client, [2017, 2018], tmp_path, area=area, once=True, one_at_a_time=True)
     assert nxt["submitted"] == 1
     assert client.submitted[0].split("-")[1] == "51"
+
+
+def test_monthly_summary_leaves_target_year_out_of_years_used():
+    import pandas as pd
+
+    from agrisage_data.seas5 import build_evaluation_summary, daily_path, list_daily_years, observed_by_year
+
+    years = list_daily_years()
+    if len(years) < 2:
+        return
+    observed = observed_by_year([y for y in range(2017, 2026) if y != 2026])
+    daily_by_year = {y: pd.read_csv(daily_path(y), parse_dates=["date"]) for y in years}
+    target = years[0]
+    payload = build_evaluation_summary(target, daily_by_year, observed)
+    assert target not in payload["years_used"]
 
 
 def test_summary_labels_the_forecast_seas5(tmp_path, monkeypatch):

@@ -12,16 +12,33 @@ import urllib.request
 from agrisage_data.site import ROOT
 
 
+DEFAULT_TEMPERATURE = 0.2
+
+
 class LLMClient:
     model_name = ""
     last_raw = ""
+    temperature = DEFAULT_TEMPERATURE
+    provider = ""
 
     def complete(self, system_prompt: str, user_prompt: str) -> str:
         raise NotImplementedError
 
+    def generation_settings(self) -> dict:
+        return {"provider": self.provider, "model": self.model_name, "temperature": self.temperature}
+
+
+class ClaudeLLMClient(LLMClient):
+    provider = "claude"
+
+    def complete(self, system_prompt: str, user_prompt: str) -> str:
+        del system_prompt, user_prompt
+        raise NotImplementedError("Claude API not configured yet")
+
 
 class FakeLLMClient(LLMClient):
     """Canned JSON in the same shape as the prompt files. No network."""
+    provider = "canned"
 
     def __init__(self, expert_approved: bool = True, revise_density: bool = False):
         self.expert_approved = expert_approved
@@ -211,10 +228,54 @@ def gemini_api_key() -> str:
     return ""
 
 
+class OllamaLLMClient(LLMClient):
+    """Local Qwen (or other) via Ollama chat API with JSON format."""
+
+    provider = "qwen"
+
+    def __init__(self, model: str, transport=None, host: str = "http://127.0.0.1:11434"):
+        self.model_name = model
+        self.host = host.rstrip("/")
+        self.transport = transport or urllib_transport
+        self.last_raw = ""
+
+    def complete(self, system_prompt: str, user_prompt: str) -> str:
+        url = f"{self.host}/api/chat"
+        payload = {
+            "model": self.model_name,
+            "stream": False,
+            "format": "json",
+            "options": {"temperature": self.temperature},
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+        }
+        body = self._post(url, payload)
+        self.last_raw = body
+        parsed = json.loads(body)
+        return parsed["message"]["content"]
+
+    def _post(self, url: str, payload: dict) -> str:
+        status, body = self.transport("POST", url, {"Content-Type": "application/json"}, json.dumps(payload).encode("utf-8"))
+        if status != 200:
+            raise RuntimeError(f"Ollama HTTP {status}. {body[:500]}")
+        return body
+
+
+def pick_qwen_model(models_text: str) -> str:
+    for line in models_text.splitlines():
+        name = line.strip()
+        if name and "qwen" in name.lower():
+            return name.split()[0]
+    raise RuntimeError("No Qwen model found. Run: ollama pull qwen2.5:3b")
+
+
 class RealLLMClient(LLMClient):
     """Gemini. The model is chosen by listing the models the key can use."""
+    provider = "gemini"
 
-    def __init__(self, api_key: str | None = None, transport=None, sleep=None):
+    def __init__(self, api_key: str | None = None, transport=None, sleep=None, temperature: float = DEFAULT_TEMPERATURE):
         if api_key is None:
             api_key = gemini_api_key()
         self.api_key = api_key or ""
@@ -222,6 +283,7 @@ class RealLLMClient(LLMClient):
             raise RuntimeError("GEMINI_API_KEY is not set. The Gemini client was not called.")
         self.transport = transport or urllib_transport
         self.sleep = sleep or _sleep
+        self.temperature = temperature
         self.model_name = ""
         self.last_raw = ""
 
@@ -232,6 +294,7 @@ class RealLLMClient(LLMClient):
         payload = {
             "systemInstruction": {"parts": [{"text": system_prompt}]},
             "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+            "generationConfig": {"temperature": self.temperature, "responseMimeType": "application/json"},
         }
         body = self._call("POST", url, payload)
         self.last_raw = body

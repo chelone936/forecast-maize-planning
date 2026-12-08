@@ -6,9 +6,24 @@ from datetime import datetime
 
 from agrisage_agents.coordinator import coordinate
 from agrisage_agents.data_access import get_season_context
-from agrisage_agents.llm import FakeLLMClient, RealLLMClient
+from agrisage_agents.llm import ClaudeLLMClient, FakeLLMClient, OllamaLLMClient, RealLLMClient, pick_qwen_model
 from agrisage_agents.schemas import ForecastSummary, RunRecord, SeasonContext
+from agrisage_agents.p10_check import member_weather_paths
 from agrisage_data.site import ROOT
+
+
+def _make_llm(name: str):
+    if name == "gemini":
+        return RealLLMClient()
+    if name == "qwen":
+        import subprocess
+
+        listed = subprocess.run(["ollama", "list"], capture_output=True, text=True, check=False)
+        model = pick_qwen_model(listed.stdout or "")
+        return OllamaLLMClient(model)
+    if name == "claude":
+        return ClaudeLLMClient()
+    return FakeLLMClient()
 
 
 def load_context(year: int) -> SeasonContext:
@@ -33,19 +48,22 @@ def load_context(year: int) -> SeasonContext:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Plan one Katumani season")
     parser.add_argument("--year", type=int, required=True)
-    parser.add_argument("--llm", choices=["canned", "gemini"], default="canned")
+    parser.add_argument("--llm", choices=["canned", "gemini", "qwen", "claude"], default="canned")
     parser.add_argument("--simulator", choices=["apsim", "stub"], default="apsim")
     args = parser.parse_args(argv)
     try:
-        llm = RealLLMClient() if args.llm == "gemini" else FakeLLMClient()
+        llm = _make_llm(args.llm)
         context = load_context(args.year)
-        met = ROOT / "data" / "processed" / "met" / f"katumani_{args.year}.met"
-        weather = [str(met)] if met.is_file() else []
+        if args.simulator == "stub":
+            weather = []
+        else:
+            weather = [str(p) for p in member_weather_paths(args.year)]
         record = coordinate(context, llm, simulator_mode=args.simulator, weather_files=weather)
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)
         return 1
-    record.model_name = llm.model_name or "canned"
+    record.model_name = llm.model_name or args.llm
+    record.generation_settings = llm.generation_settings()
     folder = ROOT / "outputs" / "runs"
     folder.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%dT%H%M%S")

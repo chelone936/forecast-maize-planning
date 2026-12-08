@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from agrisage_agents.llm import RealLLMClient, ask, choose_flash_model
+from agrisage_agents.llm import ClaudeLLMClient, OllamaLLMClient, RealLLMClient, ask, choose_flash_model
 from scripts.run_season import main as run_season_main
 
 
@@ -90,3 +90,18 @@ def test_gemini_flag_does_not_call_the_api_without_a_key(monkeypatch, capsys, tm
     monkeypatch.setattr("agrisage_agents.llm.urllib_transport", fail)
     assert run_season_main(["--year", "2015", "--llm", "gemini", "--simulator", "stub"]) == 1
     assert "GEMINI_API_KEY" in capsys.readouterr().err
+
+
+def test_ollama_client_uses_json_format():
+    def transport(method, url, headers, body=None):
+        payload = json.loads(body.decode("utf-8"))
+        assert payload["format"] == "json"
+        return 200, json.dumps({"message": {"content": "{\"ok\": true}"}})
+
+    client = OllamaLLMClient("qwen2.5:3b", transport=transport)
+    assert client.complete("sys", "user") == "{\"ok\": true}"
+
+
+def test_claude_provider_raises():
+    with pytest.raises(NotImplementedError, match="Claude API"):
+        ClaudeLLMClient().complete("s", "u")

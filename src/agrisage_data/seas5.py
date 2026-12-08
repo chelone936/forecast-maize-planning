@@ -694,7 +694,7 @@ def summary(year: int, real_ond: pd.Series, corrected: pd.DataFrame, system: str
 
 
 def stitch_member(real: pd.DataFrame, member: pd.DataFrame, year: int) -> pd.DataFrame:
-    """Observed weather through 31 August, then this corrected member through 31 December."""
+    """Observed through 31 August, corrected member Sep–Dec (calendar year only)."""
     observed = real.loc[pd.Timestamp(year, 1, 1):pd.Timestamp(year, 8, 31), ["radn", "maxt", "mint", "rain"]]
     forecast = member.loc[pd.Timestamp(year, 9, 1):pd.Timestamp(year, 12, 31), ["radn", "maxt", "mint", "rain"]]
     combined = pd.concat([observed, forecast]).sort_index()
@@ -705,19 +705,87 @@ def stitch_member(real: pd.DataFrame, member: pd.DataFrame, year: int) -> pd.Dat
     return combined
 
 
+def climatology_jan_mar(target_year: int) -> pd.DataFrame:
+    """Mean daily weather for 1 Jan through 31 Mar of target_year+1 from season files on disk."""
+    from agrisage_data.station import read_met
+
+    exclude = {int(target_year), int(target_year) + 1}
+    start = pd.Timestamp(target_year + 1, 1, 1)
+    end = pd.Timestamp(target_year + 1, 3, 31)
+    pieces = []
+    folder = ROOT / "data" / "processed" / "met"
+    for path in sorted(folder.glob("katumani_*.met")):
+        sow = int(path.stem.rsplit("_", 1)[-1])
+        if sow in exclude:
+            continue
+        frame = read_met(path)
+        window = frame.loc[(frame.index.year == sow + 1) & (frame.index.month <= 3)]
+        if window.empty:
+            continue
+        rows = []
+        for d, row in window.iterrows():
+            try:
+                nd = pd.Timestamp(target_year + 1, d.month, d.day)
+            except ValueError:
+                continue
+            rows.append((nd, row))
+        if not rows:
+            continue
+        aligned = pd.DataFrame([r[1] for r in rows], index=pd.DatetimeIndex([r[0] for r in rows]))
+        pieces.append(aligned)
+    if not pieces:
+        raise RuntimeError(f"No climatology sources for {target_year} Jan–Mar {target_year + 1}.")
+    merged = pd.concat(pieces)
+    return merged.groupby(merged.index).mean().sort_index().reindex(pd.date_range(start, end, freq="D"))
+
+
+def stitch_member_season(
+    real: pd.DataFrame,
+    member: pd.DataFrame,
+    year: int,
+    climatology: pd.DataFrame,
+) -> pd.DataFrame:
+    """Jan–Aug observed, Sep–Dec member forecast, Jan–Mar next year climatology."""
+    head = stitch_member(real, member, year)
+    tail = climatology.loc[
+        pd.Timestamp(year + 1, 1, 1):pd.Timestamp(year + 1, 3, 31),
+        ["radn", "maxt", "mint", "rain"],
+    ]
+    combined = pd.concat([head, tail]).sort_index()
+    expected = pd.date_range(f"{year}-01-01", f"{year + 1}-03-31", freq="D")
+    missing = expected.difference(combined.index)
+    if len(missing):
+        raise RuntimeError(f"Season member weather for {year} missing {len(missing)} days.")
+    return combined
+
+
 def member_met_files(year: int, real: pd.DataFrame, corrected: pd.DataFrame, lat: float) -> list[Path]:
     corrected = corrected.copy()
     corrected["date"] = pd.to_datetime(corrected["date"])
+    clim = climatology_jan_mar(year)
     folder = ROOT / "data" / "processed" / "met" / "seas5" / str(year)
     paths = []
     for member, frame in corrected.groupby("member"):
         frame = frame.set_index("date").sort_index()
-        stitched = stitch_member(real, frame, year)
+        stitched = stitch_member_season(real, frame, year, clim)
         path = folder / f"member_{int(member):02d}.met"
         write_met(stitched, path, lat)
         paths.append(path)
     log.info("Wrote %d member weather files in %s", len(paths), folder)
     return paths
+
+
+def season_observed(year: int) -> pd.DataFrame:
+    from agrisage_data.weather import real_weather
+
+    return real_weather(pd.Timestamp(year, 1, 1), pd.Timestamp(year, 12, 31), corrected=True)
+
+
+def ensure_member_mets(year: int, daily_by_year: dict[int, pd.DataFrame], observed_by_year: dict[int, pd.DataFrame]) -> list[Path]:
+    corrected, _, _ = monthly_correct_daily(year, daily_by_year[year], daily_by_year, observed_by_year)
+    site = load_site()
+    real = season_observed(year)
+    return member_met_files(year, real, corrected, float(site["lat"]))
 
 
 def system_for(year: int) -> str:
@@ -727,3 +795,174 @@ def system_for(year: int) -> str:
     table = pd.read_csv(path)
     used = sorted(set(table.loc[table["year"] == year, "system"].astype(str)))
     return ",".join(used)
+
+
+BIAS_MONTHS = (9, 10, 11, 12)
+RADN_CORRECTION_THRESHOLD = 1.0
+
+
+def list_daily_years() -> list[int]:
+    folder = ROOT / "data" / "processed" / "forecasts"
+    years = []
+    for path in folder.glob("seas5_*_daily.csv"):
+        match = re.match(r"seas5_(\d{4})_daily", path.name)
+        if match:
+            years.append(int(match.group(1)))
+    return sorted(years)
+
+
+def observed_by_year(years: list[int]) -> dict[int, pd.DataFrame]:
+    from agrisage_data.weather import real_weather
+
+    observed = {}
+    for year in years:
+        start = pd.Timestamp(int(year), 1, 1)
+        end = pd.Timestamp(int(year), 12, 31)
+        try:
+            observed[int(year)] = real_weather(start, end, corrected=True)
+        except FileNotFoundError:
+            log.warning("No observed weather for %s; skip in bias reference", year)
+    return observed
+
+
+def _monthly_forecast_mean(daily: pd.DataFrame, month: int) -> float:
+    frame = daily.copy()
+    frame["date"] = pd.to_datetime(frame["date"])
+    part = frame.loc[frame["date"].dt.month == month]
+    if part.empty:
+        return float("nan")
+    return float(part.groupby("date")["rain"].mean().mean())
+
+
+def _monthly_temp_mean(daily: pd.DataFrame, month: int, column: str) -> float:
+    frame = daily.copy()
+    frame["date"] = pd.to_datetime(frame["date"])
+    part = frame.loc[frame["date"].dt.month == month]
+    if part.empty:
+        return float("nan")
+    return float(part.groupby("date")[column].mean().mean())
+
+
+def monthly_leave_one_out_factors(
+    target_year: int,
+    daily_by_year: dict[int, pd.DataFrame],
+    observed_by_year: dict[int, pd.DataFrame],
+) -> tuple[dict[int, float], dict[str, dict[int, float]], list[int], bool]:
+    """Rain multipliers and temperature offsets by month for one target year."""
+    reference = sorted(y for y in daily_by_year if y != target_year and y in observed_by_year)
+    rain_scale: dict[int, float] = {}
+    offsets: dict[str, dict[int, float]] = {col: {} for col in ("maxt", "mint", "radn")}
+    radn_vals = []
+    for month in BIAS_MONTHS:
+        obs_rain = [float(observed_by_year[y].loc[observed_by_year[y].index.month == month, "rain"].mean()) for y in reference]
+        fc_rain = [_monthly_forecast_mean(daily_by_year[y], month) for y in reference]
+        fc_mean = float(np.nanmean(fc_rain))
+        rain_scale[month] = float(np.nanmean(obs_rain) / fc_mean) if fc_mean else 1.0
+        for col in ("maxt", "mint", "radn"):
+            obs_m = [
+                float(observed_by_year[y].loc[observed_by_year[y].index.month == month, col].mean()) for y in reference
+            ]
+            fc_m = [_monthly_temp_mean(daily_by_year[y], month, col) for y in reference]
+            offsets[col][month] = float(np.nanmean(obs_m) - np.nanmean(fc_m))
+        radn_vals.append(abs(offsets["radn"][month]))
+    radn_correct = bool(np.nanmean(radn_vals) > RADN_CORRECTION_THRESHOLD)
+    return rain_scale, offsets, reference, radn_correct
+
+
+def monthly_correct_daily(
+    year: int,
+    daily: pd.DataFrame,
+    daily_by_year: dict[int, pd.DataFrame],
+    observed_by_year: dict[int, pd.DataFrame],
+) -> tuple[pd.DataFrame, list[int], bool]:
+    rain_scale, offsets, years_used, radn_correct = monthly_leave_one_out_factors(year, daily_by_year, observed_by_year)
+    out = daily.copy()
+    out["date"] = pd.to_datetime(out["date"])
+    for month in BIAS_MONTHS:
+        mask = out["date"].dt.month == month
+        out.loc[mask, "rain"] = (out.loc[mask, "rain"] * rain_scale[month]).clip(lower=0)
+        out.loc[mask, "maxt"] = out.loc[mask, "maxt"] + offsets["maxt"][month]
+        out.loc[mask, "mint"] = out.loc[mask, "mint"] + offsets["mint"][month]
+        if radn_correct:
+            out.loc[mask, "radn"] = out.loc[mask, "radn"] + offsets["radn"][month]
+    return out, years_used, radn_correct
+
+
+def onset_dates_by_member(daily: pd.DataFrame, year: int) -> list[pd.Timestamp]:
+    frame = daily.copy()
+    frame["date"] = pd.to_datetime(frame["date"])
+    onsets = []
+    oct1 = pd.Timestamp(year, 10, 1)
+    for member, part in frame.groupby("member"):
+        series = part.set_index("date").sort_index().loc[oct1:, "rain"]
+        rolling = series.rolling(3, min_periods=3).sum()
+        hits = rolling[rolling >= 20]
+        if hits.empty:
+            continue
+        onsets.append(hits.index[0] - pd.Timedelta(days=2))
+    return onsets
+
+
+def evaluation_summary_payload(
+    year: int,
+    corrected: pd.DataFrame,
+    observed_by_year: dict[int, pd.DataFrame],
+    years_used: list[int],
+    radn_corrected: bool,
+) -> dict:
+    corrected = corrected.copy()
+    corrected["date"] = pd.to_datetime(corrected["date"])
+    ond = corrected.loc[corrected["date"].dt.month.isin([10, 11, 12])]
+    totals = ond.groupby("member")["rain"].sum()
+    real_ond = pd.Series(
+        {
+            y: float(observed_by_year[y].loc[pd.Timestamp(y, 10, 1):pd.Timestamp(y, 12, 31), "rain"].sum())
+            for y in years_used
+            if y in observed_by_year
+        }
+    )
+    if year in real_ond.index and len(real_ond) >= 3:
+        edges = tercile_edges(real_ond).loc[year]
+    elif len(real_ond) >= 2:
+        edges = {"low": float(real_ond.quantile(1 / 3)), "high": float(real_ond.quantile(2 / 3))}
+    else:
+        edges = {"low": float(real_ond.min()), "high": float(real_ond.max())}
+    probs = chances(totals, edges["low"], edges["high"])
+    onsets = onset_dates_by_member(corrected, year)
+    onset_median = ""
+    if onsets:
+        onset_median = str(pd.Series(onsets).median().date())
+    chance_dry = round(probs["chance_dry"], 4)
+    chance_normal = round(probs["chance_normal"], 4)
+    chance_wet = round(probs["chance_wet"], 4)
+    gap = round(1 - (chance_dry + chance_normal + chance_wet), 4)
+    chance_normal = round(chance_normal + gap, 4)
+    forecast = {
+        "year": int(year),
+        "issued": f"{year}-09-01",
+        "chance_dry": chance_dry,
+        "chance_normal": chance_normal,
+        "chance_wet": chance_wet,
+        "median_rain_mm": round(float(totals.median()), 1),
+        "members": int(totals.shape[0]),
+        "source": "seas5",
+        "member_ond_rain_mm": [round(float(v), 1) for v in totals.sort_index().tolist()],
+        "ond_rain_p10": round(float(np.percentile(totals, 10)), 1),
+        "ond_rain_p90": round(float(np.percentile(totals, 90)), 1),
+        "mean_maxt": round(float(ond["maxt"].mean()), 2),
+        "mean_mint": round(float(ond["mint"].mean()), 2),
+        "onset_median": onset_median or None,
+        "years_used": years_used,
+        "radn_corrected": radn_corrected,
+    }
+    return {"forecast": forecast, "years_used": years_used}
+
+
+def build_evaluation_summary(year: int, daily_by_year: dict[int, pd.DataFrame], observed_by_year: dict[int, pd.DataFrame]) -> dict:
+    corrected, years_used, radn_corrected = monthly_correct_daily(year, daily_by_year[year], daily_by_year, observed_by_year)
+    path = corrected_path(year)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    corrected.to_csv(path, index=False)
+    payload = evaluation_summary_payload(year, corrected, observed_by_year, years_used, radn_corrected)
+    summary_path(year).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return payload
