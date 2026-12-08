@@ -17,9 +17,11 @@ def coordinate(context: SeasonContext, llm, max_rounds: int = 3, simulator_mode:
     brief = climate_agent.run(context, llm, messages)
     feedback = ""
     best = None
+    best_simulation = None
     last_plan = None
     last_rules = RuleCheckResult(passed=False, violations=["no plan yet"])
     last_expert = ExpertReview(approved=False, concerns=["not reviewed"], suggestions=[])
+    last_p10: dict | None = None
     iteration = 0
     rounds: list[PlanRound] = []
     while iteration < max_rounds:
@@ -36,10 +38,12 @@ def coordinate(context: SeasonContext, llm, max_rounds: int = 3, simulator_mode:
             weather_files=list(weather_files or []),
             stub=simulator_mode == "stub",
         )
+        best_simulation = result
         try:
             p10_ok, ref_p10, plan_p10 = p10_check.evaluate(context.year, result)
         except FileNotFoundError:
             p10_ok, ref_p10, plan_p10 = True, 0.0, float(result.p10)
+        last_p10 = {"passed": p10_ok, "ref_p10": ref_p10, "plan_p10": plan_p10}
         if not p10_ok:
             rounds.append(PlanRound(plan=last_plan, rule_check=last_rules))
             feedback = (
@@ -69,8 +73,29 @@ def coordinate(context: SeasonContext, llm, max_rounds: int = 3, simulator_mode:
             decision=decision,
             rounds=rounds,
             messages=messages,
+            outcome="locked",
+            p10_check=last_p10,
         )
     locked = best or last_plan
+    if best is None:
+        outcome = "rules_failed"
+        sim = None
+        p10_payload = last_p10
+    else:
+        sim = best_simulation
+        if last_p10 and not last_p10.get("passed", True):
+            outcome = "p10_rejected"
+        else:
+            outcome = "locked"
+        p10_payload = last_p10
+        if sim and p10_payload is None:
+            try:
+                p10_ok, ref_p10, plan_p10 = p10_check.evaluate(context.year, sim)
+                p10_payload = {"passed": p10_ok, "ref_p10": ref_p10, "plan_p10": plan_p10}
+                if not p10_ok:
+                    outcome = "p10_rejected"
+            except FileNotFoundError:
+                p10_payload = {"passed": True, "ref_p10": 0.0, "plan_p10": float(sim.p10)}
     if best is None:
         reason = f"Stopped after {max_rounds} revision rounds. No plan passed the rules, so the last attempt is locked."
     else:
@@ -81,8 +106,10 @@ def coordinate(context: SeasonContext, llm, max_rounds: int = 3, simulator_mode:
         plan=locked,
         rule_check=last_rules,
         expert=last_expert,
-        simulation=None,
+        simulation=sim,
         decision=CoordinatorDecision(action="lock", reason=reason, iteration=iteration),
         rounds=rounds,
         messages=messages,
+        outcome=outcome,
+        p10_check=p10_payload,
     )

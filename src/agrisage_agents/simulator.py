@@ -146,8 +146,36 @@ def harvest_report(db_path: Path) -> tuple[str, float]:
     return harvest, float(last["GrainWt"]) * 10.0
 
 
-def plan_db_path(plan: Plan) -> Path:
-    return ROOT / "outputs" / "apsim" / f"katumani_{plan.sowing_date}.apsimx"
+def _artifact_stem(plan: Plan, *, soil_scenario: str, member_tag: str) -> str:
+    dens = _number(plan.density_per_m2).replace(".", "p")
+    nit = _number(plan.fertilizer_n_kg_ha).replace(".", "p")
+    soil = soil_scenario.replace("/", "_").replace(" ", "_")
+    return f"katumani_{plan.sowing_date}_d{dens}_n{nit}_s{soil}_{member_tag}"
+
+
+def simulation_apsimx_path(
+    plan: Plan,
+    *,
+    soil_scenario: str | None = None,
+    member_tag: str = "m00",
+) -> Path:
+    name = soil_scenario if soil_scenario is not None else active_scenario_name()
+    stem = _artifact_stem(plan, soil_scenario=name, member_tag=member_tag)
+    return ROOT / "outputs" / "apsim" / f"{stem}.apsimx"
+
+
+def simulation_db_path(
+    plan: Plan,
+    *,
+    soil_scenario: str | None = None,
+    member_tag: str = "m00",
+) -> Path:
+    return simulation_apsimx_path(plan, soil_scenario=soil_scenario, member_tag=member_tag).with_suffix(".db")
+
+
+def plan_db_path(plan: Plan, *, soil_scenario: str | None = None, member_tag: str = "m00") -> Path:
+    """Database path for the single-member scoring run."""
+    return simulation_db_path(plan, soil_scenario=soil_scenario, member_tag=member_tag)
 
 
 def _run_one_member(plan: Plan, met_path: Path, *, soil_scenario: str | None, member_tag: str) -> float:
@@ -156,7 +184,8 @@ def _run_one_member(plan: Plan, met_path: Path, *, soil_scenario: str | None, me
     if not met_path.is_file():
         raise RuntimeError(f"APSIM was not run. Season weather file is missing: {met_path}")
     work = ROOT / "outputs" / "apsim"
-    dest = work / f"katumani_{plan.sowing_date}_{member_tag}.apsimx"
+    soil = soil_scenario if soil_scenario is not None else active_scenario_name()
+    dest = simulation_apsimx_path(plan, soil_scenario=soil, member_tag=member_tag)
     write_plan_file(apsimx_path(), dest, plan, met_path, soil_scenario=soil_scenario)
     completed = subprocess.run([str(exe), str(dest)], cwd=str(work), capture_output=True, text=True)
     if completed.returncode != 0:

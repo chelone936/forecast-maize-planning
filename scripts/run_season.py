@@ -2,28 +2,32 @@
 
 import argparse
 import sys
+import time
 from datetime import datetime
+from pathlib import Path
 
 from agrisage_agents.coordinator import coordinate
 from agrisage_agents.data_access import get_season_context
 from agrisage_agents.llm import ClaudeLLMClient, FakeLLMClient, OllamaLLMClient, RealLLMClient, pick_qwen_model
+from agrisage_agents.provenance import run_provenance
 from agrisage_agents.schemas import ForecastSummary, RunRecord, SeasonContext
 from agrisage_agents.p10_check import member_weather_paths
 from agrisage_data.site import ROOT
 
 
-def _make_llm(name: str):
+def _make_llm(name: str, repeat: int):
+    seed = repeat
     if name == "gemini":
-        return RealLLMClient()
+        return RealLLMClient(seed=seed)
     if name == "qwen":
         import subprocess
 
         listed = subprocess.run(["ollama", "list"], capture_output=True, text=True, check=False)
         model = pick_qwen_model(listed.stdout or "")
-        return OllamaLLMClient(model)
+        return OllamaLLMClient(model, seed=seed)
     if name == "claude":
         return ClaudeLLMClient()
-    return FakeLLMClient()
+    return FakeLLMClient(seed=seed)
 
 
 def load_context(year: int) -> SeasonContext:
@@ -50,24 +54,36 @@ def main(argv=None) -> int:
     parser.add_argument("--year", type=int, required=True)
     parser.add_argument("--llm", choices=["canned", "gemini", "qwen", "claude"], default="canned")
     parser.add_argument("--simulator", choices=["apsim", "stub"], default="apsim")
+    parser.add_argument("--repeat", type=int, default=1, help="Repeat index 1–3; used as LLM seed when supported")
+    parser.add_argument("--out", default="", help="Optional output path for the run JSON")
     args = parser.parse_args(argv)
     try:
-        llm = _make_llm(args.llm)
+        llm = _make_llm(args.llm, args.repeat)
         context = load_context(args.year)
         if args.simulator == "stub":
             weather = []
         else:
             weather = [str(p) for p in member_weather_paths(args.year)]
+        started = time.perf_counter()
         record = coordinate(context, llm, simulator_mode=args.simulator, weather_files=weather)
+        elapsed = time.perf_counter() - started
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)
         return 1
+    prov = run_provenance(args.year)
     record.model_name = llm.model_name or args.llm
     record.generation_settings = llm.generation_settings()
+    record.repeat = args.repeat
+    record.elapsed_seconds = round(elapsed, 3)
+    record.soil_scenario = prov["soil_scenario"]
+    record.git_commit = prov["git_commit"]
+    record.input_hashes = prov["input_hashes"]
+    record.apsim_version = prov["apsim_version"]
     folder = ROOT / "outputs" / "runs"
     folder.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%dT%H%M%S")
-    path = folder / f"{args.year}_{stamp}.json"
+    path = Path(args.out) if args.out else folder / f"{args.year}_{stamp}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(record.model_dump_json(indent=2), encoding="utf-8")
     print_demo(record, path)
     return 0
@@ -114,6 +130,7 @@ def print_demo(record: RunRecord, path) -> None:
     print()
     print("Decision")
     print(f"  {record.decision.action.capitalize()}. {record.decision.reason}")
+    print(f"  Outcome: {record.outcome}")
     print()
     plan = record.plan
     print(

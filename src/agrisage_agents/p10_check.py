@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from agrisage_agents.schemas import Plan, SimulationResult
+from agrisage_agents.soil_scenario import active_scenario_name
 from agrisage_data.site import ROOT
 
 P10_FRACTION = 0.9
@@ -46,7 +47,7 @@ def load_reference_yields(year: int) -> list[float]:
 
     paths = [str(p) for p in member_weather_paths(year)]
     plan = fixed_reference_plan(year)
-    result = simulator.run_plan(plan, paths, soil_scenario="evaluation")
+    result = simulator.run_plan(plan, paths, soil_scenario=active_scenario_name())
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         json.dumps({"year": year, "yields_kg_ha": result.per_member_yields_kg_ha, "p10": result.p10}, indent=2)

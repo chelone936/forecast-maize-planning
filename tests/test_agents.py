@@ -93,7 +93,8 @@ def test_coordinator_locks_after_3_rounds():
     record = coordinate(_context(), FakeLLMClient(expert_approved=False), max_rounds=3, simulator_mode="stub")
     assert record.decision.action == "lock"
     assert record.decision.iteration == 3
-    assert record.simulation is None
+    assert record.simulation is not None
+    assert record.outcome == "locked"
 
 
 def test_fake_season_completes(capsys):

@@ -1,5 +1,11 @@
 # Decisions
 
+## 2026-12-08 — APSIM database naming (scoring bug)
+
+- **Issue:** Observed scoring used `katumani_{sowing_date}.db` while `Models.exe` wrote `katumani_{sowing_date}_m00.db`, and filenames ignored density, nitrogen, and soil. Grid and reference yields could read the wrong database or overwrite each other.
+- **Fix:** One path stem includes sowing date, density, nitrogen, soil scenario, and member tag. `score_locked_plan` verifies the database yield matches `run_plan`.
+- **Action:** Rebuild all `reference_*.csv`, grid JSON, and `reference_fixed_members_*.json` after this fix. Stale caches without provenance fields are not reused.
+
 ## 2026-12-08 — Sentinel in prompts
 
 - Agents receive a **compact pre-season summary** only (latest NDVI before 1 September vs other years; June–August Sentinel-1 VV/VH vs other years). Raw Sentinel tables are not passed to prompts. Filter: `available_to_agents` (strictly before 1 September of the target year).

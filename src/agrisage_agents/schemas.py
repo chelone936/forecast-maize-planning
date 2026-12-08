@@ -94,3 +94,11 @@ class RunRecord(BaseModel):
     messages: list[dict] = Field(default_factory=list)
     model_name: str = ""
     generation_settings: dict = Field(default_factory=dict)
+    outcome: str = "locked"
+    elapsed_seconds: float = 0.0
+    repeat: int = 1
+    soil_scenario: str = ""
+    git_commit: str = ""
+    input_hashes: dict = Field(default_factory=dict)
+    apsim_version: str = ""
+    p10_check: dict | None = None

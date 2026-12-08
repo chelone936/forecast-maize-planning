@@ -6,42 +6,45 @@ import json
 import subprocess
 from pathlib import Path
 
+from agrisage_agents.provenance import run_provenance
 from agrisage_agents.schemas import Plan, RunRecord
 from agrisage_agents.simulator import harvest_report, models_exe, plan_db_path, run_plan
+from agrisage_agents.soil_scenario import active_scenario_name
 from agrisage_data.site import ROOT
 
 
 def apsim_version() -> str:
-    try:
-        completed = subprocess.run(
-            [str(models_exe()), "--version"],
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        if completed.returncode == 0:
-            return (completed.stdout or completed.stderr or "").strip().splitlines()[0]
-    except Exception:
-        pass
-    return "unknown"
+    from agrisage_agents.provenance import apsim_version as _version
+
+    return _version()
 
 
-def score_locked_plan(plan: Plan, year: int, *, soil_scenario: str = "evaluation") -> dict:
+def score_locked_plan(plan: Plan, year: int, *, soil_scenario: str | None = None) -> dict:
     if year == 2026:
         raise ValueError("2026 is not scored.")
+    soil = soil_scenario if soil_scenario is not None else active_scenario_name()
     met = ROOT / "data" / "processed" / "met" / f"katumani_{year}.met"
     if not met.is_file():
         raise FileNotFoundError(met)
-    run_plan(plan, weather_files=[str(met)], soil_scenario=soil_scenario)
-    db_path = plan_db_path(plan).with_suffix(".db")
+    result = run_plan(plan, weather_files=[str(met)], soil_scenario=soil)
+    db_path = plan_db_path(plan, soil_scenario=soil, member_tag="m00")
     harvest_date, yield_kg = harvest_report(db_path)
+    sim_yield = float(result.per_member_yields_kg_ha[0])
+    if round(sim_yield, 2) != round(yield_kg, 2):
+        raise RuntimeError(
+            f"Scoring database mismatch: run_plan {sim_yield:.2f} vs {db_path.name} {yield_kg:.2f} kg/ha"
+        )
+    prov = run_provenance(year)
+    prov["soil_scenario"] = soil
     return {
         "year": year,
         "plan": plan.model_dump(),
         "yield_kg_ha": round(yield_kg, 2),
         "harvest_date": harvest_date,
-        "soil_scenario": soil_scenario,
-        "apsim_version": apsim_version(),
+        "soil_scenario": soil,
+        "apsim_version": prov["apsim_version"],
+        "git_commit": prov["git_commit"],
+        "input_hashes": prov["input_hashes"],
         "weather_file": str(met.relative_to(ROOT)).replace("\\", "/"),
         "database": str(db_path.relative_to(ROOT)).replace("\\", "/"),
     }
@@ -52,9 +55,13 @@ def score_run_file(run_path: Path, dest: Path | None = None) -> Path:
     year = int(record.context.year)
     if year == 2026:
         raise ValueError("2026 is not scored.")
-    payload = score_locked_plan(record.plan, year, soil_scenario="evaluation")
+    soil = record.soil_scenario or active_scenario_name()
+    payload = score_locked_plan(record.plan, year, soil_scenario=soil)
     payload["model"] = record.model_name or "unknown"
     payload["run_file"] = str(Path(run_path).name)
+    payload["generation_settings"] = record.generation_settings
+    payload["outcome"] = record.outcome
+    payload["repeat"] = record.repeat
     out = dest or ROOT / "outputs" / "scores" / f"{Path(run_path).stem}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")

@@ -96,10 +96,29 @@ def test_ollama_client_uses_json_format():
     def transport(method, url, headers, body=None):
         payload = json.loads(body.decode("utf-8"))
         assert payload["format"] == "json"
+        assert payload["options"]["temperature"] == 0.2
+        assert payload["options"]["seed"] == 2
         return 200, json.dumps({"message": {"content": "{\"ok\": true}"}})
 
-    client = OllamaLLMClient("qwen2.5:3b", transport=transport)
+    client = OllamaLLMClient("qwen2.5:3b", transport=transport, seed=2)
     assert client.complete("sys", "user") == "{\"ok\": true}"
+    assert client.seed_honoured is True
+
+
+def test_gemini_send_seed_in_generation_config():
+    calls = []
+
+    def transport(method, url, headers, body=None):
+        if body:
+            calls.append(json.loads(body.decode("utf-8")))
+        if "models" in url and method == "GET":
+            return 200, json.dumps({"models": [{"name": "models/gemini-2.0-flash", "supportedGenerationMethods": ["generateContent"]}]})
+        return 200, json.dumps({"candidates": [{"content": {"parts": [{"text": "{}"}]}}]})
+
+    client = RealLLMClient(api_key="test-key", transport=transport, seed=1)
+    client.complete("sys", "user")
+    assert any("generationConfig" in c and c["generationConfig"].get("seed") == 1 for c in calls if "contents" in c)
+    assert client.seed_honoured is True
 
 
 def test_claude_provider_raises():

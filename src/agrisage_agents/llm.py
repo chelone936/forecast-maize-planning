@@ -20,12 +20,20 @@ class LLMClient:
     last_raw = ""
     temperature = DEFAULT_TEMPERATURE
     provider = ""
+    seed: int | None = None
+    seed_honoured: bool = False
 
     def complete(self, system_prompt: str, user_prompt: str) -> str:
         raise NotImplementedError
 
     def generation_settings(self) -> dict:
-        return {"provider": self.provider, "model": self.model_name, "temperature": self.temperature}
+        return {
+            "provider": self.provider,
+            "model": self.model_name,
+            "temperature": self.temperature,
+            "seed": self.seed,
+            "seed_honoured": self.seed_honoured,
+        }
 
 
 class ClaudeLLMClient(LLMClient):
@@ -40,9 +48,11 @@ class FakeLLMClient(LLMClient):
     """Canned JSON in the same shape as the prompt files. No network."""
     provider = "canned"
 
-    def __init__(self, expert_approved: bool = True, revise_density: bool = False):
+    def __init__(self, expert_approved: bool = True, revise_density: bool = False, seed: int | None = None):
         self.expert_approved = expert_approved
         self.revise_density = revise_density
+        self.seed = seed
+        self.seed_honoured = False
         # Default demo: the expert rejects the first plan, then the planner revises.
         # The density-6 demo skips that, because the rule check already sends it back.
         self.expert_rejects_once = expert_approved and not revise_density
@@ -233,25 +243,41 @@ class OllamaLLMClient(LLMClient):
 
     provider = "qwen"
 
-    def __init__(self, model: str, transport=None, host: str = "http://127.0.0.1:11434"):
+    def __init__(self, model: str, transport=None, host: str = "http://127.0.0.1:11434", seed: int | None = None):
         self.model_name = model
         self.host = host.rstrip("/")
         self.transport = transport or urllib_transport
         self.last_raw = ""
+        self.seed = seed
+        self.seed_honoured = False
 
     def complete(self, system_prompt: str, user_prompt: str) -> str:
         url = f"{self.host}/api/chat"
+        options = {"temperature": self.temperature}
+        if self.seed is not None:
+            options["seed"] = self.seed
         payload = {
             "model": self.model_name,
             "stream": False,
             "format": "json",
-            "options": {"temperature": self.temperature},
+            "options": options,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
         }
-        body = self._post(url, payload)
+        try:
+            body = self._post(url, payload)
+        except RuntimeError as exc:
+            if self.seed is not None and ("seed" in str(exc).lower() or "unknown" in str(exc).lower()):
+                options.pop("seed", None)
+                payload["options"] = options
+                body = self._post(url, payload)
+                self.seed_honoured = False
+            else:
+                raise
+        else:
+            self.seed_honoured = self.seed is not None
         self.last_raw = body
         parsed = json.loads(body)
         return parsed["message"]["content"]
@@ -275,7 +301,14 @@ class RealLLMClient(LLMClient):
     """Gemini. The model is chosen by listing the models the key can use."""
     provider = "gemini"
 
-    def __init__(self, api_key: str | None = None, transport=None, sleep=None, temperature: float = DEFAULT_TEMPERATURE):
+    def __init__(
+        self,
+        api_key: str | None = None,
+        transport=None,
+        sleep=None,
+        temperature: float = DEFAULT_TEMPERATURE,
+        seed: int | None = None,
+    ):
         if api_key is None:
             api_key = gemini_api_key()
         self.api_key = api_key or ""
@@ -284,6 +317,8 @@ class RealLLMClient(LLMClient):
         self.transport = transport or urllib_transport
         self.sleep = sleep or _sleep
         self.temperature = temperature
+        self.seed = seed
+        self.seed_honoured = False
         self.model_name = ""
         self.last_raw = ""
 
@@ -291,12 +326,26 @@ class RealLLMClient(LLMClient):
         if not self.model_name:
             self.model_name = choose_flash_model(self._list_models())
         url = f"https://generativelanguage.googleapis.com/v1beta/{self.model_name}:generateContent"
+        generation_config = {"temperature": self.temperature, "responseMimeType": "application/json"}
+        if self.seed is not None:
+            generation_config["seed"] = self.seed
         payload = {
             "systemInstruction": {"parts": [{"text": system_prompt}]},
             "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-            "generationConfig": {"temperature": self.temperature, "responseMimeType": "application/json"},
+            "generationConfig": generation_config,
         }
-        body = self._call("POST", url, payload)
+        try:
+            body = self._call("POST", url, payload)
+            self.seed_honoured = self.seed is not None
+        except RuntimeError as exc:
+            text = str(exc).lower()
+            if self.seed is not None and ("seed" in text or "invalid" in text or "unknown field" in text):
+                generation_config.pop("seed", None)
+                payload["generationConfig"] = generation_config
+                body = self._call("POST", url, payload)
+                self.seed_honoured = False
+            else:
+                raise
         self.last_raw = body
         try:
             parsed = json.loads(body)
