@@ -119,13 +119,36 @@ def check_year(
     return failures, warnings
 
 
-def main() -> int:
+def forecast_check_context():
+    """Load daily and observed tables once for per-year checks."""
     years = [y for y in list_daily_years() if y >= 2017]
+    if not years:
+        return {}, {}, []
+    daily_by_year = {y: pd.read_csv(daily_path(y), parse_dates=["date"]) for y in years}
+    obs_years = observed_by_year([y for y in range(2017, 2027) if y != 2026] + [y for y in years if y != 2026])
+    return daily_by_year, obs_years, years
+
+
+def year_forecast_ready(year: int, daily_by_year: dict, obs_years: dict, disk_years: list[int]) -> bool:
+    if year == 2026:
+        return False
+    if year not in daily_by_year:
+        return False
+    fails, _ = check_year(year, daily_by_year, obs_years, [y for y in disk_years if y <= 2025 or y == year])
+    return len(fails) == 0
+
+
+def ready_evaluation_years(eval_years: list[int] | None = None) -> set[int]:
+    eval_years = eval_years or list(range(2017, 2026))
+    daily_by_year, obs_years, disk_years = forecast_check_context()
+    return {y for y in eval_years if year_forecast_ready(y, daily_by_year, obs_years, disk_years)}
+
+
+def main() -> int:
+    daily_by_year, obs_years, years = forecast_check_context()
     if not years:
         print("No forecast years on disk.", file=sys.stderr)
         return 1
-    daily_by_year = {y: pd.read_csv(daily_path(y), parse_dates=["date"]) for y in years}
-    obs_years = observed_by_year([y for y in range(2017, 2027) if y != 2026] + [y for y in years if y != 2026])
     checks_dir = ROOT / "outputs" / "checks"
     checks_dir.mkdir(parents=True, exist_ok=True)
     lines = ["# Forecast input checks\n"]

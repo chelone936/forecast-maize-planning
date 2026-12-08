@@ -1,0 +1,21 @@
+currency: KES
+# CAN matches model N; ammonium nitrate N is applied in APSIM
+n_product: CAN (calcium ammonium nitrate, 26% N)
+kg_n_per_50kg_bag: 13.0
+scenarios:
+  primary:
+    maize_price_per_kg: 44.44
+    n_cost_per_kg_n: 380.77
+  subsidised_n:
+    maize_price_per_kg: 44.44
+    n_cost_per_kg_n: 153.85
+  low_maize:
+    maize_price_per_kg: 35.56
+    n_cost_per_kg_n: 380.77
+  high_maize:
+    maize_price_per_kg: 50.00
+    n_cost_per_kg_n: 380.77
+sources:
+  maize: USDA FAS, Kenya Grain and Feed Annual, report KE2026-0006, 18 March 2026 (citing Kenya Ministry of Agriculture and Livestock Development)
+  fertiliser: Kenya News Agency, "Farmers benefit from subsidized fertilizer", Vihiga County, 16 September 2026 (subsidised KSh 2,000; CAN KSh 4,950; DAP KSh 6,700 per 50 kg bag)
+limitations: one set of 2026 prices applied to every season 2017–2025; excludes application labour, transport and seed cost differences; prices vary by county and month

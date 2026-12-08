@@ -10,9 +10,9 @@ from pathlib import Path
 
 import pandas as pd
 
-from agrisage_agents.provenance import hashes_match
+from agrisage_agents.provenance import hashes_match, run_provenance
 from agrisage_agents.schemas import Plan
-from agrisage_agents.scoring import score_locked_plan
+from agrisage_agents.scoring import attach_economics, economics_missing, score_locked_plan
 from agrisage_agents.p10_check import member_weather_paths, cache_path as member_cache_path
 from agrisage_agents import simulator
 from agrisage_agents.soil_scenario import active_scenario_name
@@ -71,13 +71,24 @@ def cell_json_valid(path: Path, year: int) -> bool:
     return hashes_match(payload.get("input_hashes") or {}, year)
 
 
+def try_build_member_cache(year: int) -> bool:
+    """Build p10 member cache when 25 SEAS5 member mets exist. Returns True if cache is present after."""
+    try:
+        member_weather_paths(year)
+    except FileNotFoundError:
+        print(f"No member weather for {year}; skipping member cache (fixed/grid use observed met).", file=sys.stderr)
+        return member_cache_valid(year)
+    if not member_cache_valid(year):
+        print(f"Building member cache for {year}...")
+        build_member_cache(year)
+    return member_cache_valid(year)
+
+
 def build_member_cache(year: int) -> None:
     paths = member_weather_paths(year)
     plan = fixed_plan(year)
     soil = active_scenario_name()
     result = simulator.run_plan(plan, [str(p) for p in paths], soil_scenario=soil)
-    from agrisage_agents.provenance import run_provenance
-
     prov = run_provenance(year)
     payload = {
         "year": year,
@@ -92,6 +103,94 @@ def build_member_cache(year: int) -> None:
     member_cache_path(year).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
+def rebuild_reference_csvs(scores: Path) -> None:
+    """Aggregate all on-disk fixed/grid JSON into CSVs (safe when --year scores a single year)."""
+    fixed_dir = scores / "fixed"
+    grid_dir = scores / "grid"
+    def _load_json(path: Path) -> dict:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if economics_missing(payload):
+            payload = attach_economics(payload)
+            path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        return payload
+
+    fixed_paths = sorted(fixed_dir.glob("fixed*.json")) if fixed_dir.is_dir() else []
+    fixed_rows = []
+    for path in fixed_paths:
+        if path.name.startswith("fixed_experiment_sensitivity_"):
+            tag = "fixed_experiment_sensitivity"
+        else:
+            tag = "fixed"
+        payload = _load_json(path)
+        fixed_rows.append({**payload, "tag": tag})
+    if fixed_rows:
+        fixed_path = scores / "reference_fixed.csv"
+        pd.DataFrame(fixed_rows).to_csv(fixed_path, index=False)
+        print(f"Wrote {fixed_path} ({len(fixed_rows)} rows from disk)")
+    grid_paths = sorted(grid_dir.glob("*.json")) if grid_dir.is_dir() else []
+    if not grid_paths:
+        return
+    grid_rows = []
+    for path in grid_paths:
+        payload = _load_json(path)
+        if "cell_id" not in payload:
+            payload["cell_id"] = path.stem
+        grid_rows.append({**payload, "tag": "grid"})
+    frame = pd.DataFrame(grid_rows)
+    grid_path = scores / "reference_grid.csv"
+    frame.to_csv(grid_path, index=False)
+    best = frame.loc[frame.groupby("year")["yield_kg_ha"].idxmax()]
+    best_path = scores / "reference_best.csv"
+    best.to_csv(best_path, index=False)
+    print(f"Wrote {grid_path} ({len(grid_rows)} cells) and {best_path}")
+
+
+def score_year_reference(year: int, *, skip_grid: bool) -> None:
+    """Score fixed + grid from observed season met; member cache is optional."""
+    met = ROOT / "data/processed/met" / f"katumani_{year}.met"
+    if not met.is_file():
+        print(f"Skip {year}: missing {met.name}", file=sys.stderr)
+        return
+    try_build_member_cache(year)
+    plan = fixed_plan(year)
+    fixed_ids = [
+        ("fixed", active_scenario_name()),
+        ("fixed_experiment_sensitivity", "experiment"),
+    ]
+    for tag, soil in fixed_ids:
+        cell_id = f"{tag}_{year}"
+        json_path = score_json_path(cell_id, fixed=True)
+        if cell_json_valid(json_path, year):
+            row = json.loads(json_path.read_text(encoding="utf-8"))
+        else:
+            row = score_locked_plan(plan, year, soil_scenario=soil)
+            row["tag"] = tag
+            json_path.write_text(json.dumps(row, indent=2) + "\n", encoding="utf-8")
+        print(f"Fixed {year} {tag} {row['yield_kg_ha']} kg/ha")
+    if skip_grid:
+        return
+    for md in SOW_MD:
+        for density in DENSITIES:
+            for nitrogen in NITROGEN:
+                cell_id = grid_cell_id(year, md, density, nitrogen)
+                json_path = score_json_path(cell_id, fixed=False)
+                if cell_json_valid(json_path, year):
+                    continue
+                p = Plan(
+                    variety="Katumani",
+                    sowing_date=f"{year}-{md}",
+                    density_per_m2=density,
+                    fertilizer_n_kg_ha=float(nitrogen),
+                    rationale="grid",
+                )
+                row = score_locked_plan(p, year, soil_scenario=active_scenario_name())
+                row["tag"] = "grid"
+                row["cell_id"] = cell_id
+                json_path.write_text(json.dumps(row, indent=2) + "\n", encoding="utf-8")
+                print(f"Grid {cell_id} -> {row['yield_kg_ha']}")
+    print(f"Grid {year} done ({len(SOW_MD)*len(DENSITIES)*len(NITROGEN)} cells)")
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--skip-grid", action="store_true", help="Only run fixed reference rows")
@@ -101,75 +200,11 @@ def main(argv=None) -> int:
     (scores / "fixed").mkdir(parents=True, exist_ok=True)
     (scores / "grid").mkdir(parents=True, exist_ok=True)
     years = [args.year] if args.year else EVAL_YEARS
-    fixed_rows = []
-    grid_rows = []
     for year in years:
         if year == 2026:
             continue
-        met = ROOT / "data/processed/met" / f"katumani_{year}.met"
-        if not met.is_file():
-            print(f"Skip {year}: missing {met.name}", file=sys.stderr)
-            continue
-        try:
-            member_weather_paths(year)
-            if not member_cache_valid(year):
-                print(f"Building member cache for {year}...")
-                build_member_cache(year)
-        except FileNotFoundError:
-            print(f"Skip {year}: member weather missing", file=sys.stderr)
-            continue
-        plan = fixed_plan(year)
-        fixed_ids = [
-            ("fixed", active_scenario_name()),
-            ("fixed_experiment_sensitivity", "experiment"),
-        ]
-        for tag, soil in fixed_ids:
-            cell_id = f"{tag}_{year}"
-            json_path = score_json_path(cell_id, fixed=True)
-            if cell_json_valid(json_path, year):
-                row = json.loads(json_path.read_text(encoding="utf-8"))
-            else:
-                row = score_locked_plan(plan, year, soil_scenario=soil)
-                row["tag"] = tag
-                json_path.write_text(json.dumps(row, indent=2) + "\n", encoding="utf-8")
-            fixed_rows.append({**row, "tag": tag})
-            print(f"Fixed {year} {tag} {row['yield_kg_ha']} kg/ha")
-        if args.skip_grid:
-            continue
-        for md in SOW_MD:
-            for density in DENSITIES:
-                for nitrogen in NITROGEN:
-                    cell_id = grid_cell_id(year, md, density, nitrogen)
-                    json_path = score_json_path(cell_id, fixed=False)
-                    if cell_json_valid(json_path, year):
-                        row = json.loads(json_path.read_text(encoding="utf-8"))
-                    else:
-                        p = Plan(
-                            variety="Katumani",
-                            sowing_date=f"{year}-{md}",
-                            density_per_m2=density,
-                            fertilizer_n_kg_ha=float(nitrogen),
-                            rationale="grid",
-                        )
-                        row = score_locked_plan(p, year, soil_scenario=active_scenario_name())
-                        row["tag"] = "grid"
-                        row["cell_id"] = cell_id
-                        json_path.write_text(json.dumps(row, indent=2) + "\n", encoding="utf-8")
-                        print(f"Grid {cell_id} -> {row['yield_kg_ha']}")
-                    grid_rows.append({**row, "tag": "grid", "cell_id": cell_id})
-        print(f"Grid {year} done ({len(SOW_MD)*len(DENSITIES)*len(NITROGEN)} cells)")
-    if fixed_rows:
-        fixed_path = scores / "reference_fixed.csv"
-        pd.DataFrame(fixed_rows).to_csv(fixed_path, index=False)
-        print(f"Wrote {fixed_path}")
-    if grid_rows:
-        grid_path = scores / "reference_grid.csv"
-        frame = pd.DataFrame(grid_rows)
-        frame.to_csv(grid_path, index=False)
-        best = frame.loc[frame.groupby("year")["yield_kg_ha"].idxmax()]
-        best_path = scores / "reference_best.csv"
-        best.to_csv(best_path, index=False)
-        print(f"Wrote {grid_path} and {best_path}")
+        score_year_reference(year, skip_grid=args.skip_grid)
+    rebuild_reference_csvs(scores)
     member_year = 2026
     try:
         member_weather_paths(member_year)

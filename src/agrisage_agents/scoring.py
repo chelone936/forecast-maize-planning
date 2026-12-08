@@ -6,11 +6,29 @@ import json
 import subprocess
 from pathlib import Path
 
+from agrisage_agents.economics import net_return_all_scenarios
 from agrisage_agents.provenance import run_provenance
 from agrisage_agents.schemas import Plan, RunRecord
 from agrisage_agents.simulator import harvest_report, models_exe, plan_db_path, run_plan
 from agrisage_agents.soil_scenario import active_scenario_name
 from agrisage_data.site import ROOT
+
+
+def attach_economics(payload: dict) -> dict:
+    """Add n_kg_ha and net return fields from yield and plan N (no APSIM)."""
+    plan = payload.get("plan") or {}
+    yield_kg = float(payload["yield_kg_ha"])
+    n_kg = float(plan.get("fertilizer_n_kg_ha", 0))
+    nets = net_return_all_scenarios(yield_kg, n_kg)
+    payload["n_kg_ha"] = n_kg
+    payload["net_return_kes_ha"] = nets
+    for key, value in nets.items():
+        payload[f"net_return_{key}"] = value
+    return payload
+
+
+def economics_missing(payload: dict) -> bool:
+    return "net_return_kes_ha" not in payload or "net_return_primary" not in payload
 
 
 def apsim_version() -> str:
@@ -36,7 +54,7 @@ def score_locked_plan(plan: Plan, year: int, *, soil_scenario: str | None = None
         )
     prov = run_provenance(year)
     prov["soil_scenario"] = soil
-    return {
+    payload = {
         "year": year,
         "plan": plan.model_dump(),
         "yield_kg_ha": round(yield_kg, 2),
@@ -48,6 +66,7 @@ def score_locked_plan(plan: Plan, year: int, *, soil_scenario: str | None = None
         "weather_file": str(met.relative_to(ROOT)).replace("\\", "/"),
         "database": str(db_path.relative_to(ROOT)).replace("\\", "/"),
     }
+    return attach_economics(payload)
 
 
 def score_run_file(run_path: Path, dest: Path | None = None) -> Path:

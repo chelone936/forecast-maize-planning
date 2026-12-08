@@ -13,11 +13,37 @@ from datetime import datetime
 from pathlib import Path
 
 from agrisage_agents.provenance import hashes_match
-from agrisage_data.seas5 import summary_path
 from agrisage_data.site import ROOT
 
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
 EVAL_YEARS = list(range(2017, 2026))
-DEFAULT_MODELS = ("gemini", "qwen")
+DEFAULT_MODELS = ("gemini",)
+
+_ready_years: set[int] | None = None
+
+
+def evaluation_years_ready() -> set[int]:
+    global _ready_years
+    if _ready_years is None:
+        from scripts.check_forecast_inputs import ready_evaluation_years
+
+        _ready_years = ready_evaluation_years(EVAL_YEARS)
+    return _ready_years
+
+
+def discover_scored_models(scores_dir: Path | None = None) -> list[str]:
+    """Model names from agent score files like 2017_gemini_r1.json."""
+    folder = scores_dir or ROOT / "outputs" / "scores"
+    models: set[str] = set()
+    for path in folder.glob("*_r*.json"):
+        parts = path.stem.split("_")
+        if len(parts) < 3:
+            continue
+        if parts[-1].startswith("r") and parts[-1][1:].isdigit():
+            models.add("_".join(parts[1:-1]))
+    return sorted(models)
 PY = ROOT / ".venv" / "Scripts" / "python.exe"
 LOG = ROOT / "outputs" / "runs" / "evaluation_batch.log"
 GEMINI_PAUSE_DEFAULT = 900
@@ -109,15 +135,31 @@ def parse_retry_seconds(message: str) -> int | None:
     return None
 
 
-def job_order(models: list[str], repeats: int) -> list[tuple[int, str, int]]:
+def job_order(
+    models: list[str],
+    repeats: int,
+    *,
+    ready_years: set[int] | None = None,
+) -> list[tuple[int, str, int]]:
+    ready = ready_years if ready_years is not None else evaluation_years_ready()
     order = []
     for repeat in range(1, repeats + 1):
         for year in EVAL_YEARS:
-            if not summary_path(year).is_file():
+            if year not in ready:
                 continue
             for model in models:
                 order.append((year, model, repeat))
     return order
+
+
+def pending_year_jobs(models: list[str], repeats: int, *, ready_years: set[int] | None = None) -> list[tuple[int, int]]:
+    ready = ready_years if ready_years is not None else evaluation_years_ready()
+    pending = []
+    for repeat in range(1, repeats + 1):
+        for year in EVAL_YEARS:
+            if year not in ready:
+                pending.append((year, repeat))
+    return pending
 
 
 def main(argv=None) -> int:
@@ -127,7 +169,10 @@ def main(argv=None) -> int:
     parser.add_argument("--timeout", type=int, default=7200)
     args = parser.parse_args(argv)
     models = [m.strip() for m in args.models.split(",") if m.strip()]
-    jobs = job_order(models, args.repeats)
+    ready = evaluation_years_ready()
+    for year, repeat in pending_year_jobs(models, args.repeats, ready_years=ready):
+        append_log(f"PENDING {year} forecast not ready (repeat {repeat})")
+    jobs = job_order(models, args.repeats, ready_years=ready)
     deferred: list[tuple[int, str, int]] = []
     failures: list[str] = []
     gemini_paused_until = 0.0

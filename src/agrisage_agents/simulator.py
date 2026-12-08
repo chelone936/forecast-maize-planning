@@ -180,6 +180,16 @@ def plan_db_path(plan: Plan, *, soil_scenario: str | None = None, member_tag: st
     return simulation_db_path(plan, soil_scenario=soil_scenario, member_tag=member_tag)
 
 
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
 @contextmanager
 def _apsim_lock(timeout: float = 7200):
     """One Models.exe run at a time (Windows-friendly lock file)."""
@@ -193,6 +203,14 @@ def _apsim_lock(timeout: float = 7200):
             os.close(fd)
             break
         except FileExistsError:
+            if lock.is_file():
+                try:
+                    holder = int(lock.read_text(encoding="ascii").strip())
+                    if holder != os.getpid() and not _pid_alive(holder):
+                        lock.unlink(missing_ok=True)
+                        continue
+                except (ValueError, OSError):
+                    pass
             if time.time() - started > timeout:
                 raise TimeoutError(f"Timed out waiting for APSIM lock ({lock.name}).")
             time.sleep(1.5)

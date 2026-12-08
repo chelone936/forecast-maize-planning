@@ -19,7 +19,14 @@ EVAL_YEARS = list(range(2017, 2026))
 SOW_MD = ["10-15", "11-01", "11-15", "11-30"]
 DENSITIES = [1.1, 2.18, 4.22]
 NITROGEN = [0, 120]
+CELLS_PER_YEAR = len(SOW_MD) * len(DENSITIES) * len(NITROGEN)
 RNG = random.Random(20261208)
+
+
+def year_inputs_pending(year: int) -> bool:
+    met = ROOT / "data" / "processed" / "met" / f"katumani_{year}.met"
+    chirps = ROOT / "data" / "raw" / "chirps" / "gee" / f"chirps_{year}.csv"
+    return not met.is_file() or not chirps.is_file()
 
 
 def oct_dec_rain(year: int) -> float:
@@ -35,16 +42,21 @@ def main() -> int:
     lines = ["# Reference score checks\n"]
     failures: list[str] = []
 
+    pending_years = [y for y in EVAL_YEARS if year_inputs_pending(y)]
+    ready_years = [y for y in EVAL_YEARS if y not in pending_years and y != 2026]
+    expected_cells = CELLS_PER_YEAR * len(ready_years)
     grid_files = sorted(grid_dir.glob("*.json")) if grid_dir.is_dir() else []
-    if len(grid_files) != 216:
-        failures.append(f"Expected 216 grid JSON files, found {len(grid_files)}")
+    if pending_years:
+        lines.append(f"## Pending years (inputs downloading)\n\n{', '.join(str(y) for y in pending_years)}\n\n")
+    if len(grid_files) != expected_cells:
+        failures.append(f"Expected {expected_cells} grid JSON files ({len(ready_years)} ready years), found {len(grid_files)}")
     grid_rows = []
     for path in grid_files:
         grid_rows.append(json.loads(path.read_text(encoding="utf-8")))
     frame = pd.DataFrame(grid_rows) if grid_rows else pd.DataFrame()
 
     fixed_rows = []
-    for year in EVAL_YEARS:
+    for year in ready_years:
         path = fixed_dir / f"fixed_{year}.json"
         if not path.is_file():
             failures.append(f"Missing {path.name}")
@@ -52,10 +64,10 @@ def main() -> int:
         fixed_rows.append(json.loads(path.read_text(encoding="utf-8")))
 
     if not frame.empty:
-        for year in EVAL_YEARS:
+        for year in ready_years:
             year_cells = frame[frame["year"] == year]
-            if year_cells.empty:
-                failures.append(f"No grid cells for {year}")
+            if len(year_cells) != CELLS_PER_YEAR:
+                failures.append(f"{year}: expected {CELLS_PER_YEAR} grid cells, found {len(year_cells)}")
                 continue
             f_path = fixed_dir / f"fixed_{year}.json"
             if f_path.is_file():
@@ -66,9 +78,10 @@ def main() -> int:
                 fixed_cell = grid_cell_match(year, fixed_y, year_cells)
                 if fixed_cell is None:
                     failures.append(f"{year}: no grid cell matches fixed yield {fixed_y}")
-        n_exceptions = []
+        expected_low_density = []
+        failures_n = []
         total_pairs = 0
-        for year in EVAL_YEARS:
+        for year in ready_years:
             sub = frame[frame["year"] == year]
             for md in SOW_MD:
                 for density in DENSITIES:
@@ -89,15 +102,26 @@ def main() -> int:
                     y0 = float(pair0.iloc[0]["yield_kg_ha"])
                     y120 = float(pair120.iloc[0]["yield_kg_ha"])
                     if y120 <= y0:
-                        n_exceptions.append(f"{year} {md} d{density}: N120 {y120:.2f} <= N0 {y0:.2f}")
-        lines.append(f"## N120 > N0\n\nExceptions ({len(n_exceptions)}):\n")
-        for item in n_exceptions[:50]:
+                        label = f"{year} {md} d{density}: N120 {y120:.2f} <= N0 {y0:.2f}"
+                        if abs(density - 1.1) < 0.01:
+                            expected_low_density.append(label)
+                        elif abs(density - 2.18) < 0.01 or abs(density - 4.22) < 0.01:
+                            if y120 < 0.99 * y0:
+                                failures_n.append(label)
+        lines.append(
+            f"## N120 vs N0\n\nExpected at 1.1 plants/m² (APSIM): **{len(expected_low_density)}** cells.\n"
+        )
+        for item in expected_low_density[:50]:
             lines.append(f"- {item}\n")
-        lines.append(f"- Compared {total_pairs} date/density pairs; {len(n_exceptions)} exceptions.\n")
+        lines.append(f"\nFailures (>1% below N0 at 2.18 or 4.22): **{len(failures_n)}**\n")
+        for item in failures_n:
+            lines.append(f"- FAIL: {item}\n")
+            failures.append(item)
+        lines.append(f"- Compared {total_pairs} date/density pairs.\n")
 
         rains = []
         yields_f = []
-        for year in EVAL_YEARS:
+        for year in ready_years:
             f_path = fixed_dir / f"fixed_{year}.json"
             if f_path.is_file():
                 rains.append(oct_dec_rain(year))
@@ -106,7 +130,7 @@ def main() -> int:
             corr = float(np.corrcoef(rains, yields_f)[0, 1])
             lines.append(f"\n## Fixed yield vs Oct–Dec rain\n\ncorrelation = {corr:.4f}\n\n")
             lines.append("| Year | rain (mm) | fixed yield |\n| ---: | ---: | ---: |\n")
-            for year, rain, yld in zip(EVAL_YEARS[: len(rains)], rains, yields_f):
+            for year, rain, yld in zip(ready_years[: len(rains)], rains, yields_f):
                 lines.append(f"| {year} | {rain:.2f} | {yld:.2f} |\n")
         if not frame.empty:
             lines.append(
