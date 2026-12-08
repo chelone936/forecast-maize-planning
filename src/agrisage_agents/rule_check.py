@@ -25,22 +25,40 @@ def options_text(path: Path | None = None) -> str:
     return (path or ROOT / "config" / "options.csv").read_text(encoding="utf-8")
 
 
-def check_plan(plan: Plan, path: Path | None = None) -> RuleCheckResult:
-    """Empty allowed lists are not filled in yet, so they are not enforced.
+def _month_day(sowing_date: str) -> str:
+    """Calendar month-day from YYYY-MM-DD, zero-padded for sorting."""
+    year, month, day = str(sowing_date).split("-")
+    return f"{int(month):02d}-{int(day):02d}"
 
-    Density is always capped at 4.5 plants/m2.
-    """
+
+def _float_allowed(values: list[str]) -> set[float]:
+    return {float(v) for v in values}
+
+
+def check_plan(plan: Plan, path: Path | None = None) -> RuleCheckResult:
+    """Density is always capped at 4.5 plants/m2. Other fields follow options.csv when listed."""
     allowed = load_options(path)
     violations = []
     if plan.density_per_m2 > DENSITY_CAP:
         violations.append(f"density {plan.density_per_m2} is above 4.5 plants/m2")
+
+    densities = allowed.get("plant_density") or []
+    if densities and float(plan.density_per_m2) not in _float_allowed(densities):
+        violations.append(f"density {plan.density_per_m2} is not in options.csv")
+
     varieties = allowed.get("variety") or []
     if varieties and plan.variety not in varieties:
         violations.append(f"variety {plan.variety} is not in options.csv")
+
     window = allowed.get("sowing_date") or []
-    if len(window) >= 2 and not (window[0] <= plan.sowing_date <= window[1]):
-        violations.append(f"sowing date {plan.sowing_date} is outside {window[0]} to {window[1]}")
+    if len(window) >= 2:
+        start, end = window[0], window[1]
+        md = _month_day(plan.sowing_date)
+        if not (start <= md <= end):
+            violations.append(f"sowing date {plan.sowing_date} is outside {start} to {end}")
+
     fertilizers = allowed.get("fertilizer") or []
-    if fertilizers and str(plan.fertilizer_n_kg_ha) not in fertilizers:
+    if fertilizers and float(plan.fertilizer_n_kg_ha) not in _float_allowed(fertilizers):
         violations.append(f"fertilizer {plan.fertilizer_n_kg_ha} is not in options.csv")
+
     return RuleCheckResult(passed=not violations, violations=violations)

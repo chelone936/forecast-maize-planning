@@ -1,6 +1,5 @@
 option,allowed_values,unit,source
-# plant density at most 4.5 plants/m2 (APSIM matched the 1988 Katumani trial only up to about 4 plants/m2). Varieties: Katumani plus one later APSIM variety to be decided. Fill allowed_values yourself.
-variety,,,
-sowing_date,,,
-plant_density,,plants/m2,
-fertilizer,,,
+variety,Katumani,,"Katumani is the cultivar sown in the Katumani experiment in data/raw/apsim/Maize.apsimx. The experiment memo names it Katumani Composite B and cites Keating et al. 1992. It is the early variety. B_110 and sc401 do not occur in that file. Other sow-command names in the file are Dekalb_XL82, GH_5009, GH_5019WX, Hycorn_40, Hycorn_53, Laila, Pioneer_3153, Pioneer_34K77, Pioneer_39G12 and Pioneer_39V43. The file does not say which of those matures later, so none is added as a later stand-in."
+sowing_date,10-15|11-30,month-day,"Reason, not a published window: the Katumani gauge for 1986-1988 averages about 12 mm in October, and the short rains fall in November-December (config/findings.md). The window is 15 October to 30 November."
+plant_density,1.1|2.18|4.22,plants/m2,"Sow actions in the JMW2Katumani experiment in Maize.apsimx use 1.1, 2.18 and 4.22 plants/m2. The same experiment also sows 6.2 and 7.3 plants/m2. Those two are left out because they are above the 4.5 plants/m2 cap."
+fertilizer,0|120,kg N/ha,"The JMW2Katumani memo in Maize.apsimx, citing Keating et al. 1992, includes a low rate of 0 kg N/ha. The experiment factor named N120 applies 60 kg N/ha on each of two dates."

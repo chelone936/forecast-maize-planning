@@ -1,5 +1,10 @@
 # Decisions
 
+## 2026-12-08 — Planning options
+
+- `config/options.csv` matches the proposed Katumani list: varieties **Katumani** only; sowing **15 October–30 November** (stored as month-day `10-15` to `11-30`); densities **1.1, 2.18, 4.22** plants/m²; nitrogen **0 or 120** kg N/ha. A later-maturing cultivar is not added because `Maize.apsimx` does not identify which alternate cultivar matures later.
+- Rule check compares sowing by calendar month-day, fertilizer as numeric equality (so `0` and `0.0` match), and density against the listed values, with **4.5** plants/m² as a hard cap.
+
 ## 2026-12-08 — Evaluation soil
 
 - Named soil scenarios in `config/soil_scenario.yaml` are applied only on copies from `write_plan_file`, never on `data/raw/apsim/Maize.apsimx`. `experiment` keeps inherited JMW2Katumani values. `evaluation` is the default for APSIM scoring and planning runs.

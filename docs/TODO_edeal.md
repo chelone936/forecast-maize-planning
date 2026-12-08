@@ -2,13 +2,14 @@
 
 ## 1. Approve or change
 
-- **Evaluation soil** (`docs/decisions.md` 2026-12-08) — Confirm the evaluation soil with Dr. Alsamhi.
+- **Evaluation soil** (`docs/decisions.md` 2026-12-08 — Evaluation soil) — Confirm the evaluation soil with Dr. Alsamhi.
+- **Option list** (`docs/decisions.md` 2026-12-08 — Planning options) — Approve the option list. A later-maturing cultivar is not added because the APSIM file does not say which cultivar matures later.
 
 ## 2. For Dr. Alsamhi
 
 - Evaluation soil scenario (depleted profile in `config/soil_scenario.yaml`).
 - APSIM yield as the score instead of field trials.
-- Option list and sowing window (pending phase 2 entry).
+- Option list and sowing window (see decisions 2026-12-08 — Planning options).
 
 ## 3. Not done
 

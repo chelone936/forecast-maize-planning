@@ -93,18 +93,25 @@ class FakeLLMClient(LLMClient):
     def _next_plan(self) -> str:
         self._plans += 1
         if self.revise_density and self._plans == 1:
-            return self._plan(6.0, 40, "Later variety", "2015-10-05", "First plan. Density is above the 4.5 cap.", "None. This is the first plan.")
+            return self._plan(6.0, 0, "Katumani", "2015-11-01", "First plan. Density is above the 4.5 cap.", "None. This is the first plan.")
         if self.revise_density:
-            return self._plan(4.0, 0, "Katumani", "2015-11-01", "Revised to 4.0 plants/m2, under the 4.5 cap.", "Lowered density from 6.0 to 4.0 so the rule check can pass.")
+            return self._plan(4.22, 0, "Katumani", "2015-11-01", "Revised to 4.22 plants/m2 from the allowed list.", "Lowered density from 6.0 to 4.22 so the rule check can pass.")
         if self._plans == 1:
-            return self._plan(4.4, 60, "Later variety", "2015-10-05", "First plan uses a high density, as if the season were wet.", "None. This is the first plan.")
+            return self._plan(
+                4.22,
+                120,
+                "Katumani",
+                "2015-10-15",
+                "First plan uses the highest allowed density and nitrogen, as if the season were wet.",
+                "None. This is the first plan.",
+            )
         return self._plan(
-            3.5,
+            2.18,
             0,
             "Katumani",
-            "2015-11-01",
-            "Revised to 3.5 plants/m2 after the expert said 4.4 was too high for a dry outlook.",
-            "Switched to Katumani, moved sowing to November, cut density from 4.4 to 3.5, and set nitrogen to 0.",
+            "2015-11-15",
+            "Revised to 2.18 plants/m2 after the expert said 4.22 with 120 kg N was too risky for a dry outlook.",
+            "Cut density from 4.22 to 2.18 and nitrogen from 120 to 0.",
         )
 
     def _plan(self, density: float, nitrogen: float, variety: str, sowing: str, density_why: str, changes: str) -> str:

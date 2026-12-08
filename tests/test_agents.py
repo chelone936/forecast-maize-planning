@@ -30,6 +30,52 @@ def _context() -> SeasonContext:
     )
 
 
+def test_rule_check_rejects_density_6_2():
+    plan = Plan(
+        variety="Katumani",
+        sowing_date="2017-11-01",
+        density_per_m2=6.2,
+        fertilizer_n_kg_ha=0,
+        rationale="too dense",
+    )
+    result = check_plan(plan)
+    assert result.passed is False
+    assert any("density" in item for item in result.violations)
+
+
+def test_rule_check_rejects_sowing_before_window():
+    plan = Plan(
+        variety="Katumani",
+        sowing_date="2017-10-10",
+        density_per_m2=2.18,
+        fertilizer_n_kg_ha=0,
+        rationale="early",
+    )
+    assert check_plan(plan).passed is False
+
+
+def test_rule_check_rejects_sowing_after_window():
+    plan = Plan(
+        variety="Katumani",
+        sowing_date="2017-12-01",
+        density_per_m2=2.18,
+        fertilizer_n_kg_ha=0,
+        rationale="late",
+    )
+    assert check_plan(plan).passed is False
+
+
+def test_rule_check_accepts_valid_plan_and_zero_fertilizer():
+    plan = Plan(
+        variety="Katumani",
+        sowing_date="2017-11-15",
+        density_per_m2=4.22,
+        fertilizer_n_kg_ha=0.0,
+        rationale="ok",
+    )
+    assert check_plan(plan).passed is True
+
+
 def test_rule_check_rejects_density_6():
     plan = Plan(
         variety="Katumani",
@@ -65,7 +111,7 @@ def test_demo_revision_fixes_density_6():
     record = coordinate(_context(), FakeLLMClient(revise_density=True), simulator_mode="stub")
     assert record.rounds[0].plan.density_per_m2 == 6.0
     assert record.rounds[0].rule_check.passed is False
-    assert record.plan.density_per_m2 <= 4.5
+    assert record.plan.density_per_m2 in {1.1, 2.18, 4.22}
     assert record.decision.action == "lock"
     assert record.decision.iteration == 1
 
