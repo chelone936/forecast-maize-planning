@@ -1,0 +1,14 @@
+# Named soil initial conditions applied in write_plan_file on the copied JMW2Katumani simulation only.
+# experiment keeps the inherited JMW2Katumani values from Maize.apsimx.
+
+active: evaluation
+
+scenarios:
+  experiment: {}
+
+  # Depleted smallholder stand-in: no surface residue, no FOM, 28% of inherited organic carbon.
+  # Chosen after the formal ladder; R0F0 carbon_scale 0.28 met N0 1500–3000 and N120 ≥30% above N0 (avg).
+  evaluation:
+    initial_residue_mass_kg_ha: 0
+    fom_scale: 0
+    carbon_scale: 0.28

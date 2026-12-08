@@ -1,5 +1,12 @@
 # Decisions
 
+## 2026-12-08 — Evaluation soil
+
+- Named soil scenarios in `config/soil_scenario.yaml` are applied only on copies from `write_plan_file`, never on `data/raw/apsim/Maize.apsimx`. `experiment` keeps inherited JMW2Katumani values. `evaluation` is the default for APSIM scoring and planning runs.
+- **Evaluation scenario:** `InitialResidueMass` 0 kg/ha, FOM pools 0, organic carbon layers multiplied by **0.28**; NO₃/NH₄ left at inherited ppm (mineral N at sowing is lower mainly through less pre-season mineralization). Clock stays 1 January through 31 March next year.
+- **Why:** Inherited experiment soil gave ~5 t/ha at 0 kg N/ha and little spread between 0 and 120 kg N/ha (`docs/yield_check_2026-12-06.md`). Formal ladder candidates R0, F0, C50, R0F0C50, and R0F0C30N were run on 2017/2019/2022; none met both average N0 in 1500–3000 kg/ha and N120 ≥30% above N0. **R0F0 with carbon_scale 0.28** met both and is used. This is an **assumed depleted smallholder fertility**, not calibration to field yields. Shorter clock start was considered and rejected so season `.met` files stay aligned.
+- **Alternatives considered:** Only lowering residue or only halving carbon; R0F0C30N (N0 too low); keeping experiment soil for scoring (rejected for evaluation).
+
 ## 2026-12-06
 
 - APSIM season weather files are one per sowing year: 1 January of that year through 31 March of the next year, matching the simulation clock end.

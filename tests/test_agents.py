@@ -142,7 +142,7 @@ def test_plan_file_sets_variety_sowing_density_nitrogen_and_met(tmp_path):
     source = tmp_path / "Maize.apsimx"
     source.write_text(json.dumps(_apsimx()), encoding="utf-8")
     dest = tmp_path / "plan.apsimx"
-    write_plan_file(source, dest, _plan(), tmp_path / "katumani_2017.met")
+    write_plan_file(source, dest, _plan(), tmp_path / "katumani_2017.met", soil_scenario="experiment")
     edited = json.loads(dest.read_text(encoding="utf-8"))
     names = [child["Name"] for child in edited["Children"]]
     assert names == ["DataStore", "JMW2Katumani"]

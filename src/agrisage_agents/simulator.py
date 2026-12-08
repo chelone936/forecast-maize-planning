@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 from agrisage_agents.schemas import Plan, SimulationResult
+from agrisage_agents.soil_scenario import active_scenario_name, apply_to_simulation, scenario_settings
 from agrisage_data.site import ROOT, apsimx_path, load_local
 
 
@@ -51,8 +52,16 @@ def _number(value: float) -> str:
     return format(float(value), ".10g")
 
 
-def write_plan_file(source: Path, dest: Path, plan: Plan, met_path: Path) -> Path:
-    """Copy the Katumani simulation, then set variety, sowing, density, nitrogen, and the .met file."""
+def write_plan_file(
+    source: Path,
+    dest: Path,
+    plan: Plan,
+    met_path: Path,
+    *,
+    soil_scenario: str | None = None,
+    soil_override: dict | None = None,
+) -> Path:
+    """Copy the Katumani simulation, then set variety, sowing, density, nitrogen, soil, and the .met file."""
     data = json.loads(Path(source).read_text(encoding="utf-8"))
     simulation = _find(
         data,
@@ -78,6 +87,11 @@ def write_plan_file(source: Path, dest: Path, plan: Plan, met_path: Path) -> Pat
     sowing["OperationsList"] = [_operation(plan.sowing_date, sow)]
     dose = f' [Fertiliser].Apply({_number(plan.fertilizer_n_kg_ha)}, "NH4NO3N", 10);'
     nitrogen["OperationsList"] = [_operation(plan.sowing_date, dose)]
+    if soil_override is not None:
+        apply_to_simulation(simulation, soil_override)
+    else:
+        name = soil_scenario if soil_scenario is not None else active_scenario_name()
+        apply_to_simulation(simulation, scenario_settings(name))
     datastore = _find(data, lambda node: node.get("Name") == "DataStore")
     if datastore is not None:
         keep = []
@@ -118,14 +132,14 @@ def yield_kg_ha(db_path: Path) -> float:
     return float(rows[-1][0]) * 10.0
 
 
-def _run_apsim(plan: Plan, met_path: Path) -> SimulationResult:
+def _run_apsim(plan: Plan, met_path: Path, *, soil_scenario: str | None = None) -> SimulationResult:
     exe = models_exe()
     met_path = Path(met_path)
     if not met_path.is_file():
         raise RuntimeError(f"APSIM was not run. Season weather file is missing: {met_path}")
     work = ROOT / "outputs" / "apsim"
     dest = work / f"katumani_{plan.sowing_date}.apsimx"
-    write_plan_file(apsimx_path(), dest, plan, met_path)
+    write_plan_file(apsimx_path(), dest, plan, met_path, soil_scenario=soil_scenario)
     completed = subprocess.run([str(exe), str(dest)], cwd=str(work), capture_output=True, text=True)
     if completed.returncode != 0:
         detail = (completed.stderr or completed.stdout or "").strip()
@@ -159,10 +173,16 @@ def _stub(plan: Plan) -> SimulationResult:
     )
 
 
-def run_plan(plan: Plan, weather_files: list[str] | None = None, *, stub: bool = False) -> SimulationResult:
+def run_plan(
+    plan: Plan,
+    weather_files: list[str] | None = None,
+    *,
+    stub: bool = False,
+    soil_scenario: str | None = None,
+) -> SimulationResult:
     """Run the plan in APSIM. stub=True keeps the fixed numbers used by tests."""
     if stub:
         return _stub(plan)
     if not weather_files:
         raise RuntimeError("APSIM was not run. No season .met file was given.")
-    return _run_apsim(plan, Path(weather_files[0]))
+    return _run_apsim(plan, Path(weather_files[0]), soil_scenario=soil_scenario)

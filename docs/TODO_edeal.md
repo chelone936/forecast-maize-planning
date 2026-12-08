@@ -1,0 +1,16 @@
+# Supervisor and PI review list
+
+## 1. Approve or change
+
+- **Evaluation soil** (`docs/decisions.md` 2026-12-08) — Confirm the evaluation soil with Dr. Alsamhi.
+
+## 2. For Dr. Alsamhi
+
+- Evaluation soil scenario (depleted profile in `config/soil_scenario.yaml`).
+- APSIM yield as the score instead of field trials.
+- Option list and sowing window (pending phase 2 entry).
+
+## 3. Not done
+
+- Claude provider and Claude evaluation runs — add key, implement provider, run phase 8 for Claude.
+- SEAS5 years still missing on disk — keep `.\.venv\Scripts\python.exe -u scripts\get_seas5.py` running until `data/processed/forecasts/seas5_<year>_daily.csv` exists for each target year.
